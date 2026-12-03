@@ -356,7 +356,7 @@ describe('runAzCommand', () => {
       expect(operation).not.toHaveBeenCalled();
     });
 
-    test('does not spawn a namespace write when tenant reconciliation cancels its signal', async () => {
+    test('does not spawn a CLI write when tenant reconciliation cancels its signal', async () => {
       acceptNative();
       const controller = new AbortController();
       registerNativeSubscriptionTenantLookup(
@@ -368,22 +368,16 @@ describe('runAzCommand', () => {
         }
       );
       mockCli({ ...account, tenantId: 'tenant-b' });
-      const { createManagedNamespace } = await import('./az-namespaces');
       await expect(
-        createManagedNamespace({
-          clusterName: 'aks',
-          resourceGroup: 'rg',
-          namespaceName: 'ns',
-          subscriptionId: 'sub',
-          signal: controller.signal,
-        })
-      ).resolves.toMatchObject({
-        success: false,
-        error: expect.stringContaining('Selected tenant changed'),
-      });
+        runCommandAsync(
+          'az',
+          ['group', 'create', '--name', 'rg', '--subscription', 'sub'],
+          controller.signal
+        )
+      ).rejects.toThrow('Selected tenant changed');
       expect(
         mocks.execCommand.mock.calls.some(
-          ([, args]) => args[0] === 'aks' && args[1] === 'namespace'
+          ([, args]) => args[0] === 'group' && args[1] === 'create'
         )
       ).toBe(false);
     });
