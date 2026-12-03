@@ -11,11 +11,14 @@ import {
 } from '../../utils/azure/az-auth';
 import {
   allowCliOperations,
+  allowVerifiedCliOperations,
   blockCliOperations,
   isAzCliInstalled,
-  runCommandAsync,
 } from '../../utils/azure/az-cli-core';
-import { setAzureCliCredentialOwner } from '../../utils/azure/azure-auth-policy';
+import {
+  getAzureCliCredentialOwner,
+  setAzureCliCredentialOwner,
+} from '../../utils/azure/azure-auth-policy';
 import {
   allowAzureCliFallback,
   getNativeAccount,
@@ -92,14 +95,6 @@ export default function CliLoginStep({
         return;
       }
       if (result.success) {
-        const identity = result.cliCredentialIdentity ?? getNativeAccount();
-        if (!identity || !setAzureCliCredentialOwner('app', identity)) {
-          await runCommandAsync('az', ['logout']);
-          blockCliOperations();
-          throw new Error(
-            'Azure CLI sign-in could not be tracked safely. Its application-created session was cleared; retry after application storage is available.'
-          );
-        }
         if (!nativeAuthenticated) allowAzureCliFallback();
         allowCliOperations();
         continueOnce();
@@ -129,8 +124,21 @@ export default function CliLoginStep({
         setState('failed');
         return;
       }
-      setAzureCliCredentialOwner('external', getNativeAccount());
-      allowCliOperations();
+      const identity = result.cliCredentialIdentity;
+      const ownership = getAzureCliCredentialOwner();
+      const matchingAppOwnership =
+        ownership?.owner === 'app' &&
+        !!identity &&
+        ownership.identity?.username?.toLowerCase() === identity.username?.toLowerCase() &&
+        ownership.identity?.tenantId.toLowerCase() === identity.tenantId.toLowerCase() &&
+        ownership.identity?.subscriptionId.toLowerCase() ===
+          identity.subscriptionId.toLowerCase() &&
+        ownership.identity?.environmentName.toLowerCase() ===
+          identity.environmentName.toLowerCase();
+      if (!matchingAppOwnership) {
+        setAzureCliCredentialOwner('external', identity ?? getNativeAccount());
+      }
+      allowVerifiedCliOperations();
       continueOnce();
     } catch (error) {
       if (!mounted.current || continued.current) return;

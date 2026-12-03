@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { installMemoryStorage } from '../test/memoryStorage';
 
 const mocks = vi.hoisted(() => ({
   execCommand: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('./native-auth', () => ({
 
 import {
   allowCliOperations,
+  allowVerifiedCliOperations,
   blockCliOperations,
   getErrorMessage,
   isAzCliInstalled,
@@ -53,6 +55,7 @@ import {
 } from './az-cli-core';
 
 beforeEach(() => {
+  installMemoryStorage();
   vi.resetAllMocks();
   mocks.getAzCommand.mockReturnValue('/bundled/az');
   mocks.generation.mockReturnValue(0);
@@ -1278,6 +1281,20 @@ describe('runAzCommand', () => {
       );
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
       await expect(runCommandAsync('az', ['group', 'list'])).resolves.toEqual(denied);
+    });
+
+    test('re-enables protected commands after explicit verified authorization', async () => {
+      acceptNative();
+      mockCli({ ...account, user: { name: 'other@example.com' } });
+      mocks.execCommand.mockImplementationOnce(() =>
+        Promise.resolve({ stdout: '[{}]', stderr: '' })
+      );
+      await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
+
+      mockCli();
+      allowVerifiedCliOperations();
+
+      await expect(runCommandAsync('az', ['group', 'list'])).resolves.toEqual(commandResult);
     });
   });
 

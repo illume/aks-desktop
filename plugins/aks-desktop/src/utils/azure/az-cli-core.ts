@@ -112,6 +112,12 @@ export function allowCliOperations(): void {
   cliOperationsAllowed = true;
 }
 
+/** Enables protected CLI work after an explicit identity verification has succeeded. */
+export function allowVerifiedCliOperations(): void {
+  cliLoginFailed = false;
+  allowCliOperations();
+}
+
 /** Registers the native discovery lookup without depending on the token module. */
 export function registerNativeSubscriptionTenantLookup(
   lookup: (subscriptionId: string) => string | undefined,

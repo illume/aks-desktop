@@ -58,9 +58,14 @@ import {
   logoutAppOwnedCliCredentials,
   monitorLoginStatus,
 } from './az-auth';
-import { clearAzureCliCredentialOwner, setAzureCliCredentialOwner } from './azure-auth-policy';
+import {
+  clearAzureCliCredentialOwner,
+  getAzureCliCredentialOwner,
+  setAzureCliCredentialOwner,
+} from './azure-auth-policy';
 
 beforeEach(() => {
+  installMemoryStorage();
   mocks.getNativeAccount.mockReturnValue(undefined);
   mocks.getNativeLoginError.mockReturnValue(undefined);
   mocks.hasNativeSession.mockReturnValue(false);
@@ -115,6 +120,7 @@ describe('getLoginStatus', () => {
       await expect(authorizeExistingCliLogin()).resolves.toEqual({
         success: true,
         message: 'Existing Azure CLI sign-in authorized.',
+        cliCredentialIdentity: native,
       });
       expect(mocks.runCommandAsync).toHaveBeenCalledTimes(1);
     });
@@ -137,7 +143,11 @@ describe('getLoginStatus', () => {
         success: true,
         message: 'Application-owned Azure CLI credentials cleared.',
       });
-      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', ['logout']);
+      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', [
+        'logout',
+        '--username',
+        'native@example.com',
+      ]);
     });
 
     test('preserves CLI credentials after an external identity change', async () => {
@@ -160,17 +170,18 @@ describe('getLoginStatus', () => {
       expect(mocks.runCommandAsync).not.toHaveBeenCalledWith('az', ['logout']);
     });
 
-    test('clears stale credentials that still belong to the app-owned login', async () => {
+    test('preserves credentials when app ownership cannot be reverified', async () => {
       setAzureCliCredentialOwner('app', native);
-      mocks.runCommandAsync
-        .mockResolvedValueOnce({
-          stdout: '',
-          stderr: 'ERROR: The refresh token has expired. Please run az login.',
-        })
-        .mockResolvedValueOnce({ stdout: '', stderr: '' });
+      mocks.runCommandAsync.mockResolvedValue({
+        stdout: '',
+        stderr: 'ERROR: The refresh token has expired. Please run az login.',
+      });
 
-      await expect(logoutAppOwnedCliCredentials()).resolves.toMatchObject({ success: true });
-      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', ['logout']);
+      await expect(logoutAppOwnedCliCredentials()).resolves.toEqual({
+        success: true,
+        message: 'Azure CLI identity could not be verified; its credentials were preserved.',
+      });
+      expect(mocks.runCommandAsync).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -633,6 +644,15 @@ describe('initiateLogin', () => {
         '-o',
         'json',
       ]);
+      expect(getAzureCliCredentialOwner()).toEqual({
+        owner: 'app',
+        identity: {
+          username: 'user@example.com',
+          tenantId: 'tenant',
+          subscriptionId: 'native',
+          environmentName: 'AzureUSGovernment',
+        },
+      });
     });
 
     test.each([

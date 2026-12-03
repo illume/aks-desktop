@@ -5,7 +5,7 @@ import { ApiProxy } from '@kinvolk/headlamp-plugin/lib';
 import { getErrorMessage, withVerifiedCliCapabilityAccess } from './az-cli-core';
 import { getAzureCloudEndpoints } from './az-cloud';
 import { azRequest, AzureRequestError } from './az-http';
-import { getSubscriptionCredential } from './az-token';
+import { AZURE_SUBSCRIPTION_TENANT_CHANGE_EVENT, getSubscriptionCredential } from './az-token';
 import {
   getStartClusterProxyCapability,
   getStopClusterProxiesCapability,
@@ -113,30 +113,20 @@ export async function stopAllProxies(): Promise<StartProxyResult> {
  */
 export function registerProxyLifecycleInvalidation(): () => void {
   if (typeof window === 'undefined') return () => {};
-  const invalidate = (event: Event) => {
+  const invalidate = () => {
     void stopAllProxies().then(result => {
       if (!result.success) {
         console.error('Could not invalidate Azure cluster proxies:', result.error);
       }
     });
-    if (event.type === 'azure-account-change') {
-      void import('./az-auth')
-        .then(({ logoutAppOwnedCliCredentials }) => logoutAppOwnedCliCredentials())
-        .then(result => {
-          if (!result.success) {
-            console.error('Could not clear app-owned Azure CLI credentials:', result.message);
-          }
-        })
-        .catch(error =>
-          console.error('Could not validate app-owned Azure CLI credentials:', error)
-        );
-    }
   };
   window.addEventListener('azure-auth-update', invalidate);
   window.addEventListener('azure-account-change', invalidate);
+  window.addEventListener(AZURE_SUBSCRIPTION_TENANT_CHANGE_EVENT, invalidate);
   return () => {
     window.removeEventListener('azure-auth-update', invalidate);
     window.removeEventListener('azure-account-change', invalidate);
+    window.removeEventListener(AZURE_SUBSCRIPTION_TENANT_CHANGE_EVENT, invalidate);
   };
 }
 

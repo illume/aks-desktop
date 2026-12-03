@@ -14,6 +14,7 @@ import {
   type AzureCliCredentialIdentity,
   clearAzureCliCredentialOwner,
   getAzureCliCredentialOwner,
+  setAzureCliCredentialOwner,
 } from './azure-auth-policy';
 import {
   getNativeAccount,
@@ -416,6 +417,18 @@ function cliStatusMatchesIdentity(
   );
 }
 
+function cliIdentityFromStatus(status: AzureLoginStatus): AzureCliCredentialIdentity | undefined {
+  if (!status.username || !status.tenantId || !status.subscriptionId || !status.environmentName) {
+    return undefined;
+  }
+  return {
+    username: status.username,
+    tenantId: status.tenantId,
+    subscriptionId: status.subscriptionId,
+    environmentName: status.environmentName,
+  };
+}
+
 /**
  * Verifies an existing CLI session for explicit reuse by the application.
  *
@@ -438,7 +451,11 @@ export async function authorizeExistingCliLogin(): Promise<AzureLoginResult> {
         'Azure CLI uses a different account, tenant, cloud, or subscription. Sign in to Azure CLI with the same application account.',
     };
   }
-  return { success: true, message: 'Existing Azure CLI sign-in authorized.' };
+  return {
+    success: true,
+    message: 'Existing Azure CLI sign-in authorized.',
+    cliCredentialIdentity: cliIdentityFromStatus(status),
+  };
 }
 
 let pendingOwnedCliLogout: Promise<AzureLoginResult> | undefined;
@@ -449,7 +466,7 @@ async function performOwnedCliLogout(): Promise<AzureLoginResult> {
     clearAzureCliCredentialOwner();
     return { success: true, message: 'External Azure CLI credentials preserved.' };
   }
-  if (!ownership.identity) {
+  if (!ownership.identity?.username) {
     clearAzureCliCredentialOwner();
     return {
       success: true,
@@ -457,14 +474,21 @@ async function performOwnedCliLogout(): Promise<AzureLoginResult> {
     };
   }
   const current = await getCliLoginStatus(ownership.identity.subscriptionId);
-  if (current.isLoggedIn && !cliStatusMatchesIdentity(current, ownership.identity)) {
+  if (!current.isLoggedIn) {
+    clearAzureCliCredentialOwner();
+    return {
+      success: true,
+      message: 'Azure CLI identity could not be verified; its credentials were preserved.',
+    };
+  }
+  if (!cliStatusMatchesIdentity(current, ownership.identity)) {
     clearAzureCliCredentialOwner();
     return {
       success: true,
       message: 'Azure CLI identity changed externally; its credentials were preserved.',
     };
   }
-  const result = await runCommandAsync('az', ['logout']);
+  const result = await runCommandAsync('az', ['logout', '--username', ownership.identity.username]);
   const stderr = result.stderr.trim();
   const noSession =
     isCliNotFoundError(stderr) ||
@@ -535,6 +559,21 @@ async function runCliLogin(): Promise<AzureLoginResult> {
     if (!status.isLoggedIn) {
       return { success: false, message: status.error || 'Azure CLI login did not complete.' };
     }
+    const cliCredentialIdentity = cliIdentityFromStatus(status);
+    if (!cliCredentialIdentity) {
+      return {
+        success: false,
+        message: 'Azure CLI login did not expose a verifiable account identity.',
+      };
+    }
+    if (!setAzureCliCredentialOwner('app', cliCredentialIdentity)) {
+      await runCommandAsync('az', ['logout', '--username', cliCredentialIdentity.username!]);
+      return {
+        success: false,
+        message:
+          'Azure CLI sign-in could not be tracked safely. Its application-created session was cleared; retry after application storage is available.',
+      };
+    }
     if (native) {
       if (native !== getNativeAccount()) {
         return {
@@ -553,15 +592,7 @@ async function runCliLogin(): Promise<AzureLoginResult> {
     return {
       success: true,
       message: 'Azure CLI sign-in successful.',
-      cliCredentialIdentity:
-        status.username && status.tenantId && status.subscriptionId && status.environmentName
-          ? {
-              username: status.username,
-              tenantId: status.tenantId,
-              subscriptionId: status.subscriptionId,
-              environmentName: status.environmentName,
-            }
-          : undefined,
+      cliCredentialIdentity,
     };
   } catch (error) {
     return { success: false, message: `Azure CLI sign-in failed: ${getErrorMessage(error)}` };

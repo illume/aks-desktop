@@ -5,6 +5,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+  getAzureCliCredentialOwner,
+  setAzureCliCredentialOwner,
+} from '../../utils/azure/azure-auth-policy';
 import { installMemoryStorage } from '../../utils/test/memoryStorage';
 
 const mocks = vi.hoisted(() => ({
@@ -12,12 +16,12 @@ const mocks = vi.hoisted(() => ({
   initiateCliLogin: vi.fn(),
   authorizeExistingCliLogin: vi.fn(),
   logoutAppOwnedCliCredentials: vi.fn(),
-  runCommandAsync: vi.fn(),
   allowAzureCliFallback: vi.fn(),
   logoutNative: vi.fn(),
   getNativeAuthGeneration: vi.fn(),
   getNativeAccount: vi.fn(),
   allowCliOperations: vi.fn(),
+  allowVerifiedCliOperations: vi.fn(),
   blockCliOperations: vi.fn(),
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
@@ -27,7 +31,7 @@ vi.mock('../../utils/azure/az-cli-core', () => ({
   isAzCliInstalled: mocks.isAzCliInstalled,
   allowCliOperations: mocks.allowCliOperations,
   blockCliOperations: mocks.blockCliOperations,
-  runCommandAsync: mocks.runCommandAsync,
+  allowVerifiedCliOperations: mocks.allowVerifiedCliOperations,
 }));
 vi.mock('../../utils/azure/az-auth', () => ({
   authorizeExistingCliLogin: mocks.authorizeExistingCliLogin,
@@ -52,7 +56,6 @@ describe('CliLoginStep', () => {
     mocks.logoutNative.mockResolvedValue(true);
     mocks.authorizeExistingCliLogin.mockResolvedValue({ success: false, message: 'Not logged in' });
     mocks.logoutAppOwnedCliCredentials.mockResolvedValue({ success: true, message: 'done' });
-    mocks.runCommandAsync.mockResolvedValue({ stdout: '', stderr: '' });
     mocks.getNativeAccount.mockReturnValue({
       username: 'user@example.com',
       tenantId: 'tenant',
@@ -105,7 +108,28 @@ describe('CliLoginStep', () => {
 
     await waitFor(() => expect(onContinue).toHaveBeenCalledOnce());
     expect(mocks.initiateCliLogin).not.toHaveBeenCalled();
-    expect(mocks.allowCliOperations).toHaveBeenCalledOnce();
+    expect(mocks.allowVerifiedCliOperations).toHaveBeenCalledOnce();
+    expect(mocks.allowCliOperations).not.toHaveBeenCalled();
+  });
+
+  test('preserves app ownership when reauthorizing an existing app-owned session', async () => {
+    const identity = {
+      username: 'user@example.com',
+      tenantId: 'tenant',
+      subscriptionId: 'subscription',
+      environmentName: 'AzureCloud',
+    };
+    setAzureCliCredentialOwner('app', identity);
+    mocks.authorizeExistingCliLogin.mockResolvedValue({
+      success: true,
+      message: 'Existing Azure CLI sign-in authorized.',
+      cliCredentialIdentity: identity,
+    });
+    render(<CliLoginStep onContinue={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use existing Azure CLI sign-in' }));
+
+    await waitFor(() => expect(getAzureCliCredentialOwner()).toEqual({ owner: 'app', identity }));
   });
 
   test('shows failure, permits retry and offers native-only continuation', async () => {

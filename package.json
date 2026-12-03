@@ -1062,7 +1062,7 @@
   },
   "headlampPatch": {
     "path": "patches/headlamp-source@0.0.0-main.7ce01fce.patch",
-    "integrity": "sha512-wQYYeVyCwoDlxaJY6XHd3tybXneXMYiC9T5fm5AJHSZf4VeFtcOtXoNlTSBCSqay0nxb1H06QPyHFOh7WM2ktw=="
+    "integrity": "sha512-R3qq2J2126z/U5yYC0DOA6i7LZZ4UzIdmZEiG6lIss7k3YUrYkSbvHLffO91KCQrwCk1G7mQr2VfaZwZg7mPuw=="
   },
   "lint-staged": {
     "plugins/aks-desktop/**/*.{js,jsx,ts,tsx}": [

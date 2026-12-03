@@ -1,4 +1,5 @@
 diff --git a/app/electron/preload.test.ts b/app/electron/preload.test.ts
+index 5f1e5ca2d4e3167b281258d4ebd6d51cb687f69c..4d5e7f73135bf0999f7c0ea814d0f41396e62590 100644
 --- a/app/electron/preload.test.ts
 +++ b/app/electron/preload.test.ts
 @@ -103,6 +103,17 @@ describe('desktop preload API', () => {
@@ -19,92 +20,11 @@ diff --git a/app/electron/preload.test.ts b/app/electron/preload.test.ts
    it('exposes Electron development mode to a built renderer', () => {
      expect(desktopApi.isDevelopment).toBe(true);
    });
-@@ -156,49 +167,6 @@ describe('desktop preload API', () => {
-     expect(electronMocks.on).not.toHaveBeenCalled();
-   });
- 
--  it('exposes only capability-bound Azure OAuth requests', async () => {
--    electronMocks.invoke.mockResolvedValue({ success: true });
--    const capability = 'a'.repeat(64);
--    const sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
--
--    await desktopApi.azureOAuth.start(capability, sessionId, 'AzureCloud', 'https://arm/.default');
--    await desktopApi.azureOAuth.status(capability, sessionId);
--    await desktopApi.azureOAuth.getToken(capability, sessionId, 'https://graph/.default', 'tenant');
--    await desktopApi.azureOAuth.getToken(
--      capability,
--      sessionId,
--      'https://graph/.default',
--      'tenant',
--      'rejected-bearer'
--    );
--    await desktopApi.azureOAuth.cancel(capability, sessionId);
--    await desktopApi.azureOAuth.logout(capability, sessionId);
--
--    expect(electronMocks.invoke.mock.calls).toEqual([
--      [
--        'azure-oauth-start',
--        { capability, sessionId, cloud: 'AzureCloud', scope: 'https://arm/.default' },
--      ],
--      ['azure-oauth-status', { capability, sessionId }],
--      [
--        'azure-oauth-token',
--        { capability, sessionId, scope: 'https://graph/.default', tenantId: 'tenant' },
--      ],
--      [
--        'azure-oauth-token',
--        {
--          capability,
--          sessionId,
--          scope: 'https://graph/.default',
--          tenantId: 'tenant',
--          rejectedToken: 'rejected-bearer',
--        },
--      ],
--      ['azure-oauth-cancel', { capability, sessionId }],
--      ['azure-oauth-logout', { capability, sessionId }],
--    ]);
--  });
--
-   it('falls back to removing the provided listener', () => {
-     const listener = vi.fn();
-     desktopApi.receive('locale', listener);
 diff --git a/app/electron/preload.ts b/app/electron/preload.ts
+index 75741417a7e13b5886b2a96e4148207727bdc416..2f8d6fb45f44e18fbd12039a65792225a60a5ed9 100644
 --- a/app/electron/preload.ts
 +++ b/app/electron/preload.ts
-@@ -22,11 +22,6 @@ import type { ClusterProxyTarget, StartProxyResult } from './proxies';
- // not import that main-process module.
- const GITHUB_OAUTH_START = 'github-oauth-start';
- const GITHUB_OAUTH_REFRESH = 'github-oauth-refresh';
--const AZURE_OAUTH_START = 'azure-oauth-start';
--const AZURE_OAUTH_STATUS = 'azure-oauth-status';
--const AZURE_OAUTH_TOKEN = 'azure-oauth-token';
--const AZURE_OAUTH_CANCEL = 'azure-oauth-cancel';
--const AZURE_OAUTH_LOGOUT = 'azure-oauth-logout';
- 
- /** GitHub OAuth result delivered by the main process. */
- interface GitHubOAuthResult {
-@@ -37,19 +32,6 @@ interface GitHubOAuthResult {
-   error?: string;
- }
- 
--/** Azure OAuth result delivered only to an authorized plugin capability. */
--interface AzureOAuthResult {
--  success: boolean;
--  error?: string;
--  code?: string;
--  sessionExpired?: boolean;
--  pending?: boolean;
--  account?: { username?: string; tenantId?: string };
--  prompt?: { userCode: string; verificationUri: string; message: string };
--  accessToken?: string;
--  expiresOnTimestamp?: number;
--}
--
- // Keeps the mapping between a caller-provided listener and the wrapped one we
- // actually register with ipcRenderer, so removeListener can still unsubscribe
- // the listener when callers pass the original function reference.
-@@ -77,6 +59,9 @@ contextBridge.exposeInMainWorld('desktopApi', {
+@@ -77,6 +77,9 @@ contextBridge.exposeInMainWorld('desktopApi', {
      capabilitySecret: string
    ): Promise<StartProxyResult> =>
      ipcRenderer.invoke('start-cluster-proxy', { ...target, capabilitySecret }),
@@ -114,45 +34,8 @@ diff --git a/app/electron/preload.ts b/app/electron/preload.ts
    send: (channel: string, data: unknown) => {
      // allowed channels
      const validChannels = [
-@@ -252,37 +237,6 @@ contextBridge.exposeInMainWorld('desktopApi', {
-       ipcRenderer.invoke(GITHUB_OAUTH_REFRESH, { capability, refreshToken }),
-   },
- 
--  /** Capability-bound Azure device-code authentication in Electron's main process. */
--  azureOAuth: {
--    start: (
--      capability: string,
--      sessionId: string,
--      cloud: string,
--      scope: string
--    ): Promise<AzureOAuthResult> =>
--      ipcRenderer.invoke(AZURE_OAUTH_START, { capability, sessionId, cloud, scope }),
--    status: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
--      ipcRenderer.invoke(AZURE_OAUTH_STATUS, { capability, sessionId }),
--    getToken: (
--      capability: string,
--      sessionId: string,
--      scope: string,
--      tenantId?: string,
--      rejectedToken?: string
--    ): Promise<AzureOAuthResult> =>
--      ipcRenderer.invoke(AZURE_OAUTH_TOKEN, {
--        capability,
--        sessionId,
--        scope,
--        tenantId,
--        ...(rejectedToken !== undefined && { rejectedToken }),
--      }),
--    cancel: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
--      ipcRenderer.invoke(AZURE_OAUTH_CANCEL, { capability, sessionId }),
--    logout: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
--      ipcRenderer.invoke(AZURE_OAUTH_LOGOUT, { capability, sessionId }),
--  },
--
-   /** @returns Legal documents declared by the packaged application manifest. */
-   getLegalDocuments: (): Promise<LegalDocumentSummary[]> =>
-     ipcRenderer.invoke('get-legal-documents'),
 diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
+index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4f28cb53b 100644
 --- a/app/electron/proxies.test.ts
 +++ b/app/electron/proxies.test.ts
 @@ -108,6 +108,10 @@ function portProbe(available = true) {
@@ -175,7 +58,7 @@ diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
  }
  
  /** Creates an IPC mock that rejects duplicate handlers like Electron. */
-@@ -524,6 +528,46 @@ describe('cluster proxy handler', () => {
+@@ -524,6 +528,107 @@ describe('cluster proxy handler', () => {
      expect(spawnMock).not.toHaveBeenCalled();
    });
  
@@ -219,10 +102,71 @@ diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
 +    });
 +  });
 +
++  it('retains a proxy after a failed stop so a later stop can retry', async () => {
++    await withPlatform('linux', async () => {
++      const child = proxyChild(1111);
++      spawnMock.mockReturnValue(child);
++      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
++        throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
++      });
++      const handlers = proxyHandlers();
++      const start = handlers['start-cluster-proxy'];
++      const stop = handlers['stop-cluster-proxies'];
++      const started = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
++      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
++      child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
++      await started;
++
++      await expect(
++        stop({} as Electron.IpcMainInvokeEvent, { capabilitySecret: PROXY_CAPABILITY })
++      ).resolves.toEqual({
++        success: false,
++        error: 'One or more cluster proxies could not be terminated.',
++      });
++
++      kill.mockReturnValue(true);
++      const retry = stop({} as Electron.IpcMainInvokeEvent, {
++        capabilitySecret: PROXY_CAPABILITY,
++      });
++      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
++      child.emit('exit', null, 'SIGKILL');
++      await expect(retry).resolves.toEqual({ success: true });
++    });
++  });
++
++  it('rejects starts admitted while stop is draining the proxy queue', async () => {
++    await withPlatform('linux', async () => {
++      const child = proxyChild(1111);
++      spawnMock.mockReturnValue(child);
++      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
++      const handlers = proxyHandlers();
++      const start = handlers['start-cluster-proxy'];
++      const stop = handlers['stop-cluster-proxies'];
++      const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
++      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
++
++      const stopped = stop({} as Electron.IpcMainInvokeEvent, {
++        capabilitySecret: PROXY_CAPABILITY,
++      });
++      await expect(
++        start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'))
++      ).resolves.toEqual({
++        success: false,
++        error: 'Cluster proxies are being invalidated.',
++      });
++      child.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
++      await first;
++      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
++      child.emit('exit', null, 'SIGKILL');
++      await expect(stopped).resolves.toEqual({ success: true });
++      expect(spawnMock).toHaveBeenCalledTimes(1);
++    });
++  });
++
    it.each([
      { ...proxyRequest('cluster;calc'), cluster: 'cluster;calc' },
      { ...proxyRequest('cluster-a'), subscriptionId: 'sub && calc' },
-@@ -641,8 +685,9 @@ describe('cluster proxy handler', () => {
+@@ -641,8 +746,9 @@ describe('cluster proxy handler', () => {
      secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
      await expect(second).resolves.toEqual({ success: true });
  
@@ -234,17 +178,20 @@ diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
  
    it('drains proxy output for the child lifetime', async () => {
 diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
+index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181bbe19a3a 100644
 --- a/app/electron/proxies.ts
 +++ b/app/electron/proxies.ts
-@@ -134,6 +134,7 @@ interface ProxyStart {
+@@ -134,7 +134,9 @@ interface ProxyStart {
  const proxyChildren = new Set<ProxyChildEntry>();
  const startingProxies = new Map<string, Promise<StartProxyResult>>();
  let proxyStartQueue: Promise<unknown> = Promise.resolve();
 +let proxyLifecycleGeneration = 0;
  let isShuttingDown = false;
++let stoppingProxies: Promise<StartProxyResult> | undefined;
  
  const READY_MATCH_TAIL_CHARS = 256;
-@@ -717,10 +718,28 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
+ const STDERR_TAIL_CHARS = 2_048;
+@@ -717,10 +719,39 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
   * @returns A promise that settles after every tracked proxy tree terminates.
   */
  export async function killAllProxies(): Promise<void> {
@@ -260,20 +207,37 @@ diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
 + * with the rest of the tracked proxy set.
 + */
 +export async function stopAllProxies(): Promise<StartProxyResult> {
++  if (stoppingProxies) return stoppingProxies;
 +  proxyLifecycleGeneration++;
-+  await proxyStartQueue;
-+  const results = await Promise.all(
-+    [...proxyChildren].map(entry => terminateChildEntry(entry, true))
-+  );
-+  return results.every(Boolean)
-+    ? { success: true }
-+    : { success: false, error: 'One or more cluster proxies could not be terminated.' };
++  stoppingProxies = (async () => {
++    let starts = proxyStartQueue;
++    await starts;
++    while (starts !== proxyStartQueue) {
++      starts = proxyStartQueue;
++      await starts;
++    }
++    const results = await Promise.all(
++      [...proxyChildren].map(entry => terminateChildEntry(entry))
++    );
++    return results.every(Boolean)
++      ? { success: true }
++      : { success: false, error: 'One or more cluster proxies could not be terminated.' };
++  })().finally(() => {
++    stoppingProxies = undefined;
++  });
++  return stoppingProxies;
 +}
 +
  /**
   * Registers a capability-protected IPC handler for one managed proxy provider.
   *
-@@ -766,11 +785,18 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
+@@ -763,14 +794,27 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
+     if (isShuttingDown) {
+       return { success: false, error: 'The app is shutting down.' };
+     }
++    if (stoppingProxies) {
++      return { success: false, error: 'Cluster proxies are being invalidated.' };
++    }
  
      const target = validation.target;
      const targetKey = proxyTargetKey(provider, target);
@@ -286,13 +250,16 @@ diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
 +      if (isShuttingDown) {
 +        return { success: false, error: 'The app is shutting down.' };
 +      }
++      if (stoppingProxies) {
++        return { success: false, error: 'Cluster proxies are being invalidated.' };
++      }
 +      if (lifecycleGeneration !== proxyLifecycleGeneration) {
 +        return { success: false, error: 'The cluster proxy start was invalidated.' };
 +      }
        const sameClusterEntries = liveChildrenForCluster(target.cluster);
        const exactTarget = liveChildForTarget(provider, target);
        const reusableTarget =
-@@ -874,4 +900,17 @@ export function setupProxyHandlers(
+@@ -874,4 +918,17 @@ export function setupProxyHandlers(
      getEnvironment,
      authorizeEvent
    );
@@ -311,6 +278,7 @@ diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
 +  });
  }
 diff --git a/frontend/src/plugin/clusterProxy.test.ts b/frontend/src/plugin/clusterProxy.test.ts
+index d3db92c4bfe686ddde1732f3365eeed6feb8efba..a7cd74058b6e95c67409ac56c70da91371a13131 100644
 --- a/frontend/src/plugin/clusterProxy.test.ts
 +++ b/frontend/src/plugin/clusterProxy.test.ts
 @@ -30,14 +30,16 @@ describe('isTrustedClusterProxyPlugin', () => {
@@ -387,6 +355,7 @@ diff --git a/frontend/src/plugin/clusterProxy.test.ts b/frontend/src/plugin/clus
    });
  });
 diff --git a/frontend/src/plugin/clusterProxy.ts b/frontend/src/plugin/clusterProxy.ts
+index a6c9503fbadc58c8243007d05ebbce08eeccf1f6..6df59810eb4d14cefa531c17ed6b0ba62474ef74 100644
 --- a/frontend/src/plugin/clusterProxy.ts
 +++ b/frontend/src/plugin/clusterProxy.ts
 @@ -41,12 +41,15 @@ export interface StartClusterProxyResult {
@@ -439,39 +408,18 @@ diff --git a/frontend/src/plugin/clusterProxy.ts b/frontend/src/plugin/clusterPr
 +  ];
  }
 diff --git a/frontend/src/plugin/index.ts b/frontend/src/plugin/index.ts
+index 3074ec58b7f729859f2f2c34a82bacb6f2b9894b..054d5d70ff9637c93f7b3427b083c5745ba1d4d6 100644
 --- a/frontend/src/plugin/index.ts
 +++ b/frontend/src/plugin/index.ts
-@@ -53,7 +53,6 @@ import * as Utils from '../lib/util';
- import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
- import store from '../redux/stores/store';
- import * as stateless from '../stateless/index';
--import { captureAzureOAuthBridge, getPluginAzureOAuthArgValues } from './azureOAuth';
- import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
- import {
-   createPluginRunCommand,
-@@ -670,8 +669,8 @@ export async function fetchAndExecutePlugins(
+@@ -670,6 +670,7 @@ export async function fetchAndExecutePlugins(
    const pluginDesktopApiReceive = window?.desktopApi?.receive;
    const pluginRegisterCluster = window?.desktopApi?.registerCluster;
    const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
 +  const pluginStopClusterProxies = window?.desktopApi?.stopClusterProxies;
    const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
--  const pluginAzureOAuthBridge = captureAzureOAuthBridge(window?.desktopApi?.azureOAuth);
+   const pluginAzureOAuthBridge = captureAzureOAuthBridge(window?.desktopApi?.azureOAuth);
    const internalRunCommand = runCommand;
-   const PrivateFunction = Function;
-   const internalRunPlugin = runPlugin;
-@@ -747,18 +746,11 @@ export async function fetchAndExecutePlugins(
-             argumentValues.push(productRunCommand, pluginPath);
-           }
- 
--          const [azureOAuthArgs, azureOAuthValues] = getPluginAzureOAuthArgValues(
--            commandCapabilities,
--            packageInfosToExecute[index],
--            pluginAzureOAuthBridge
--          );
--          argumentNames.push(...azureOAuthArgs);
--          argumentValues.push(...azureOAuthValues);
--
-           if (isPackage['aks-desktop']) {
+@@ -759,6 +760,7 @@ export async function fetchAndExecutePlugins(
              const [proxyArgs, proxyValues] = getClusterProxyArgValues(
                isTrustedAksDesktop,
                pluginStartClusterProxy,
