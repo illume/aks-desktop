@@ -113,7 +113,13 @@ export async function stopAllProxies(): Promise<StartProxyResult> {
  */
 export function registerProxyLifecycleInvalidation(): () => void {
   if (typeof window === 'undefined') return () => {};
-  const invalidate = () => {
+  const invalidate = (event: Event) => {
+    if (
+      event.type === 'azure-account-change' &&
+      (event as CustomEvent<{ initialObservation?: boolean }>).detail?.initialObservation
+    ) {
+      return;
+    }
     void stopAllProxies().then(result => {
       if (!result.success) {
         console.error('Could not invalidate Azure cluster proxies:', result.error);

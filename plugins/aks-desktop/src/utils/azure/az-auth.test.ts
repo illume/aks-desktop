@@ -736,6 +736,49 @@ describe('initiateLogin', () => {
       expect(await first).toEqual(await second);
     });
 
+    test('sign-out waits for a pending login and clears the resulting app-owned session', async () => {
+      const identity = {
+        username: 'cli@example.com',
+        tenantId: 'tenant',
+        subscriptionId: 'subscription',
+        environmentName: 'AzureCloud',
+      };
+      let finishLogin!: (value: { stdout: string; stderr: string }) => void;
+      const loginOutput = JSON.stringify([
+        {
+          id: identity.subscriptionId,
+          tenantId: identity.tenantId,
+          cloudName: identity.environmentName,
+          user: { name: identity.username },
+        },
+      ]);
+      mocks.runCommandAsync.mockImplementation((_command: string, args: string[]) => {
+        if (args[0] === 'login') return new Promise(resolve => (finishLogin = resolve));
+        if (args[0] === 'account') {
+          return Promise.resolve({ stdout: loginOutput.slice(1, -1), stderr: '' });
+        }
+        return Promise.resolve({ stdout: '', stderr: '' });
+      });
+      const login = initiateCliLogin();
+      const logout = logoutAppOwnedCliCredentials();
+      await Promise.resolve();
+      expect(mocks.runCommandAsync).not.toHaveBeenCalledWith('az', [
+        'logout',
+        '--username',
+        identity.username,
+      ]);
+
+      finishLogin({ stdout: loginOutput, stderr: '' });
+
+      await expect(login).resolves.toMatchObject({ success: true });
+      await expect(logout).resolves.toMatchObject({ success: true });
+      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', [
+        'logout',
+        '--username',
+        identity.username,
+      ]);
+    });
+
     test('keeps native status distinct from a CLI account', async () => {
       mocks.getNativeAccount.mockReturnValue(undefined);
       mocks.getNativeLoginError.mockReturnValue(undefined);

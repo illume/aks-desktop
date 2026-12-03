@@ -234,9 +234,12 @@ export async function getLoginStatus(): Promise<AzureLoginStatus> {
       status.environmentName,
     ]);
     if (identity !== observedAccount) {
+      const initialObservation = observedAccount === undefined;
       observedAccount = identity;
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('azure-account-change'));
+        window.dispatchEvent(
+          new CustomEvent('azure-account-change', { detail: { initialObservation } })
+        );
       }
     }
     return status;
@@ -281,7 +284,9 @@ export async function getSubscriptionLoginStatus(
       observedSubscriptionAccounts.set(key, { identity, tenantId: status.tenantId });
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
-          new CustomEvent('azure-account-change', { detail: { subscriptionIds: [key] } })
+          new CustomEvent('azure-account-change', {
+            detail: { subscriptionIds: [key], initialObservation: previous === undefined },
+          })
         );
         if (
           previous?.tenantId &&
@@ -486,8 +491,12 @@ export async function authorizeExistingCliLogin(): Promise<AzureLoginResult> {
 }
 
 let pendingOwnedCliLogout: Promise<AzureLoginResult> | undefined;
+let pendingCliLogin: Promise<AzureLoginResult> | undefined;
 
 async function performOwnedCliLogout(): Promise<AzureLoginResult> {
+  if (pendingCliLogin) {
+    await pendingCliLogin;
+  }
   const ownership = getAzureCliCredentialOwner();
   if (ownership?.owner !== 'app') {
     clearAzureCliCredentialOwner();
@@ -541,8 +550,6 @@ export function logoutAppOwnedCliCredentials(): Promise<AzureLoginResult> {
   }
   return pendingOwnedCliLogout;
 }
-
-let pendingCliLogin: Promise<AzureLoginResult> | undefined;
 
 /**
  * Signs into Azure CLI with its browser-based flow and current selected cloud.

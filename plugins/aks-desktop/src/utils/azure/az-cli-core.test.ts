@@ -1318,6 +1318,11 @@ describe('runAzCommand', () => {
       );
 
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
+      expect(mocks.execCommand).toHaveBeenCalledWith('/bundled/az', [
+        'logout',
+        '--username',
+        'other@example.com',
+      ]);
     });
 
     test('re-enables protected commands after explicit verified authorization', async () => {

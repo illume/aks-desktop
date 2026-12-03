@@ -336,6 +336,23 @@ async function hasCliAccount(az: string): Promise<boolean> {
   }
 }
 
+async function clearRejectedLoginAccounts(az: string, accounts: unknown): Promise<void> {
+  if (!Array.isArray(accounts)) return;
+  const usernames = new Set(
+    accounts.flatMap(value => {
+      if (!value || typeof value !== 'object') return [];
+      const username = (value as { user?: { name?: unknown } }).user?.name;
+      return typeof username === 'string' && username.trim() ? [username] : [];
+    })
+  );
+  for (const username of usernames) {
+    const cleanup = await execCommand(az, ['logout', '--username', username]);
+    if (isCommandError(cleanup.stderr)) {
+      console.warn('Could not clear rejected Azure CLI login:', cleanup.stderr);
+    }
+  }
+}
+
 async function runCliLogin(
   az: string,
   args: string[],
@@ -372,6 +389,7 @@ async function runCliLogin(
     }
     if (!valid) {
       cliLoginFailed = true;
+      await clearRejectedLoginAccounts(az, accounts);
       return isCommandError(result.stderr) ? result : { stdout: '', stderr: CLI_IDENTITY_ERROR };
     } else {
       cliLoginFailed = false;

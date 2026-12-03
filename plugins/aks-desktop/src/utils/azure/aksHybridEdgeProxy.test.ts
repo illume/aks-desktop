@@ -144,7 +144,12 @@ describe('aksHybridEdgeProxy — injected app capability', () => {
     const cleanup = registerProxyLifecycleInvalidation();
 
     window.dispatchEvent(new CustomEvent('azure-auth-update'));
-    window.dispatchEvent(new CustomEvent('azure-account-change'));
+    window.dispatchEvent(
+      new CustomEvent('azure-account-change', { detail: { initialObservation: true } })
+    );
+    window.dispatchEvent(
+      new CustomEvent('azure-account-change', { detail: { initialObservation: false } })
+    );
     window.dispatchEvent(new CustomEvent('azure-subscription-tenant-change'));
 
     await vi.waitFor(() => expect(mockStopClusterProxies).toHaveBeenCalledTimes(3));
