@@ -35,7 +35,7 @@ index 75741417a7e13b5886b2a96e4148207727bdc416..2f8d6fb45f44e18fbd12039a65792225
      // allowed channels
      const validChannels = [
 diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
-index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4f28cb53b 100644
+index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..8ae1cc5e5cdfeef7eb562da645f9556f91893186 100644
 --- a/app/electron/proxies.test.ts
 +++ b/app/electron/proxies.test.ts
 @@ -108,6 +108,10 @@ function portProbe(available = true) {
@@ -58,7 +58,7 @@ index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4
  }
  
  /** Creates an IPC mock that rejects duplicate handlers like Electron. */
-@@ -524,6 +528,107 @@ describe('cluster proxy handler', () => {
+@@ -524,6 +528,114 @@ describe('cluster proxy handler', () => {
      expect(spawnMock).not.toHaveBeenCalled();
    });
  
@@ -124,6 +124,13 @@ index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4
 +        error: 'One or more cluster proxies could not be terminated.',
 +      });
 +
++      await expect(
++        start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'))
++      ).resolves.toEqual({
++        success: false,
++        error: 'The previous cluster proxy could not be terminated.',
++      });
++
 +      kill.mockReturnValue(true);
 +      const retry = stop({} as Electron.IpcMainInvokeEvent, {
 +        capabilitySecret: PROXY_CAPABILITY,
@@ -166,7 +173,7 @@ index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4
    it.each([
      { ...proxyRequest('cluster;calc'), cluster: 'cluster;calc' },
      { ...proxyRequest('cluster-a'), subscriptionId: 'sub && calc' },
-@@ -641,8 +746,9 @@ describe('cluster proxy handler', () => {
+@@ -641,8 +753,9 @@ describe('cluster proxy handler', () => {
      secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
      await expect(second).resolves.toEqual({ success: true });
  
@@ -178,7 +185,7 @@ index 82f1e819ef12886a55809c13d8d2e1e916d1b0a3..5116c57b7b1001551fc3019f78a41cb4
  
    it('drains proxy output for the child lifetime', async () => {
 diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
-index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181bbe19a3a 100644
+index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..7e102c2d7966c20e8e4b2f07391260eded96d086 100644
 --- a/app/electron/proxies.ts
 +++ b/app/electron/proxies.ts
 @@ -134,7 +134,9 @@ interface ProxyStart {
@@ -191,7 +198,7 @@ index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181
  
  const READY_MATCH_TAIL_CHARS = 256;
  const STDERR_TAIL_CHARS = 2_048;
-@@ -717,10 +719,39 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
+@@ -717,10 +719,41 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
   * @returns A promise that settles after every tracked proxy tree terminates.
   */
  export async function killAllProxies(): Promise<void> {
@@ -216,9 +223,11 @@ index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181
 +      starts = proxyStartQueue;
 +      await starts;
 +    }
-+    const results = await Promise.all(
-+      [...proxyChildren].map(entry => terminateChildEntry(entry))
-+    );
++    const entries = [...proxyChildren];
++    for (const entry of entries) {
++      entry.readyResult = undefined;
++    }
++    const results = await Promise.all(entries.map(entry => terminateChildEntry(entry)));
 +    return results.every(Boolean)
 +      ? { success: true }
 +      : { success: false, error: 'One or more cluster proxies could not be terminated.' };
@@ -231,7 +240,7 @@ index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181
  /**
   * Registers a capability-protected IPC handler for one managed proxy provider.
   *
-@@ -763,14 +794,27 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
+@@ -763,14 +796,27 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
      if (isShuttingDown) {
        return { success: false, error: 'The app is shutting down.' };
      }
@@ -259,7 +268,7 @@ index 661c4957a91bfb97cb2a4eb2ad4532b7f5dfb090..fee34e48efdc5a1fdbc7d74012407181
        const sameClusterEntries = liveChildrenForCluster(target.cluster);
        const exactTarget = liveChildForTarget(provider, target);
        const reusableTarget =
-@@ -874,4 +918,17 @@ export function setupProxyHandlers(
+@@ -874,4 +920,17 @@ export function setupProxyHandlers(
      getEnvironment,
      authorizeEvent
    );

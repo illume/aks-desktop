@@ -68,7 +68,11 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
-  useHistory: () => ({ push: mocks.push, replace: mocks.replace }),
+  useHistory: () => ({
+    push: mocks.push,
+    replace: mocks.replace,
+    location: { pathname: '/add-cluster-aks', search: '?source=home' },
+  }),
 }));
 
 vi.mock('../../hooks/useAzureAuth', () => ({
@@ -1161,7 +1165,9 @@ describe('RegisterAKSClusterDialog telemetry', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Register' }));
 
     await waitFor(() => expect(mocks.push).toHaveBeenCalledOnce());
-    expect(mocks.push).toHaveBeenCalledWith(expect.stringMatching(/^\/azure\/login\?redirect=/));
+    expect(mocks.push).toHaveBeenCalledWith(
+      '/azure/login?redirect=%2Fadd-cluster-aks%3Fsource%3Dhome&proxyCli=1'
+    );
     expect(mocks.verifyAksHybridEdgeCluster).not.toHaveBeenCalled();
   });
 });

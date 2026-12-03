@@ -4493,10 +4493,10 @@ index 420e5c109aa8e16e8dbbc2f098d46cd11f9f5283..2f8d6fb45f44e18fbd12039a65792225
      ipcRenderer.invoke('get-legal-documents'),
 diff --git a/source/app/electron/proxies.test.ts b/source/app/electron/proxies.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5116c57b7b1001551fc3019f78a41cb4f28cb53b
+index 0000000000000000000000000000000000000000..8ae1cc5e5cdfeef7eb562da645f9556f91893186
 --- /dev/null
 +++ b/source/app/electron/proxies.test.ts
-@@ -0,0 +1,1413 @@
+@@ -0,0 +1,1420 @@
 +/*
 + * Copyright 2025 The Kubernetes Authors
 + *
@@ -5087,6 +5087,13 @@ index 0000000000000000000000000000000000000000..5116c57b7b1001551fc3019f78a41cb4
 +      ).resolves.toEqual({
 +        success: false,
 +        error: 'One or more cluster proxies could not be terminated.',
++      });
++
++      await expect(
++        start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'))
++      ).resolves.toEqual({
++        success: false,
++        error: 'The previous cluster proxy could not be terminated.',
 +      });
 +
 +      kill.mockReturnValue(true);
@@ -5912,10 +5919,10 @@ index 0000000000000000000000000000000000000000..5116c57b7b1001551fc3019f78a41cb4
 +});
 diff --git a/source/app/electron/proxies.ts b/source/app/electron/proxies.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fee34e48efdc5a1fdbc7d74012407181bbe19a3a
+index 0000000000000000000000000000000000000000..7e102c2d7966c20e8e4b2f07391260eded96d086
 --- /dev/null
 +++ b/source/app/electron/proxies.ts
-@@ -0,0 +1,934 @@
+@@ -0,0 +1,936 @@
 +/*
 + * Copyright 2025 The Kubernetes Authors
 + *
@@ -6658,9 +6665,11 @@ index 0000000000000000000000000000000000000000..fee34e48efdc5a1fdbc7d74012407181
 +      starts = proxyStartQueue;
 +      await starts;
 +    }
-+    const results = await Promise.all(
-+      [...proxyChildren].map(entry => terminateChildEntry(entry))
-+    );
++    const entries = [...proxyChildren];
++    for (const entry of entries) {
++      entry.readyResult = undefined;
++    }
++    const results = await Promise.all(entries.map(entry => terminateChildEntry(entry)));
 +    return results.every(Boolean)
 +      ? { success: true }
 +      : { success: false, error: 'One or more cluster proxies could not be terminated.' };

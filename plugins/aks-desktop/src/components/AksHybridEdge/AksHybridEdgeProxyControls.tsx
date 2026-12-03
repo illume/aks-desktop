@@ -274,8 +274,8 @@ export function AksHybridEdgeProxyStartDialog({
                 onClick={() =>
                   history.push(
                     `/azure/login?redirect=${encodeURIComponent(
-                      `${window.location.pathname}${window.location.search}`
-                    )}`
+                      `${history.location.pathname}${history.location.search}`
+                    )}&proxyCli=1`
                   )
                 }
               >

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   trackError: vi.fn(),
   useTelemetryFeatureOpened: vi.fn(),
   autoContinueCli: true,
+  locationSearch: '',
 }));
 
 vi.mock('@iconify/react', () => ({ Icon: () => null }));
@@ -39,7 +40,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
 
 vi.mock('react-router-dom', () => ({
   useHistory: () => ({ push: mocks.push }),
-  useLocation: () => ({ search: '' }),
+  useLocation: () => ({ search: mocks.locationSearch }),
 }));
 
 vi.mock('../../utils/azure/az-auth', () => ({
@@ -109,6 +110,7 @@ describe('AzureLoginPage telemetry', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.autoContinueCli = true;
+    mocks.locationSearch = '';
     mocks.getNativeLoginStatus.mockImplementation(() => mocks.getLoginStatus());
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -216,6 +218,19 @@ describe('AzureLoginPage telemetry', () => {
 
     await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/clusters'));
     expect(screen.queryByText('CLI-only step')).toBeNull();
+    expect(mocks.initiateLogin).not.toHaveBeenCalled();
+  });
+
+  test('offers CLI sign-in for an existing CLI-only proxy reauthentication', async () => {
+    mocks.autoContinueCli = false;
+    mocks.locationSearch = '?redirect=%2Fc%2Fedge&proxyCli=1';
+    mocks.getLoginStatus.mockResolvedValueOnce({ isLoggedIn: true });
+    mocks.getNativeLoginStatus.mockResolvedValueOnce({ isLoggedIn: false });
+
+    render(<AzureLoginPage />);
+
+    expect(await screen.findByText('CLI-only step')).toBeTruthy();
+    expect(mocks.push).not.toHaveBeenCalled();
     expect(mocks.initiateLogin).not.toHaveBeenCalled();
   });
 

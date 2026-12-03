@@ -237,6 +237,8 @@ export default function AzureLoginPage({ redirectTo }: AzureLoginPageProps) {
         window.dispatchEvent(new CustomEvent('azure-auth-update'));
         if (result.nativeStatus?.isLoggedIn) {
           setCliLoginMode('native');
+        } else if (new URLSearchParams(location.search).get('proxyCli') === '1') {
+          setCliLoginMode('cli-only');
         } else {
           history.push(getRedirectTarget());
         }

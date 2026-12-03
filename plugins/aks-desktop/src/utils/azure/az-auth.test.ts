@@ -619,7 +619,11 @@ describe('initiateLogin', () => {
         environmentName: 'AzureUSGovernment',
       });
       mocks.runCommandAsync
-        .mockResolvedValueOnce({ stdout: '[{"id":"cli"}]', stderr: '' })
+        .mockResolvedValueOnce({
+          stdout:
+            '[{"id":"native","tenantId":"tenant","cloudName":"AzureUSGovernment","user":{"name":"user@example.com"}}]',
+          stderr: '',
+        })
         .mockResolvedValueOnce({
           stdout:
             '{"id":"native","tenantId":"tenant","cloudName":"AzureUSGovernment","user":{"name":"user@example.com"}}',
@@ -653,6 +657,29 @@ describe('initiateLogin', () => {
           environmentName: 'AzureUSGovernment',
         },
       });
+    });
+
+    test('rejects a cached account that is absent from the login response', async () => {
+      mocks.getNativeAccount.mockReturnValue({
+        tenantId: 'tenant-b',
+        subscriptionId: 'subscription-b',
+        username: 'user-b@example.com',
+        environmentName: 'AzureCloud',
+      });
+      mocks.runCommandAsync
+        .mockResolvedValueOnce({
+          stdout:
+            '[{"id":"subscription-b","tenantId":"tenant-b","cloudName":"AzureCloud","user":{"name":"user-b@example.com"}}]',
+          stderr: '',
+        })
+        .mockResolvedValueOnce({
+          stdout:
+            '{"id":"subscription-a","tenantId":"tenant-a","cloudName":"AzureCloud","user":{"name":"user-a@example.com"}}',
+          stderr: '',
+        });
+
+      await expect(initiateCliLogin()).resolves.toMatchObject({ success: false });
+      expect(getAzureCliCredentialOwner()).toBeUndefined();
     });
 
     test.each([

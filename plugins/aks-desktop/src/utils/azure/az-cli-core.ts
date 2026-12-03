@@ -159,6 +159,36 @@ function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
+function loginResponseMatchesNative(
+  accounts: unknown[],
+  native: NonNullable<ReturnType<typeof getNativeAccount>>
+): boolean {
+  return accounts.some(value => {
+    if (!value || typeof value !== 'object') return false;
+    const account = value as {
+      id?: unknown;
+      tenantId?: unknown;
+      user?: { name?: unknown };
+      cloudName?: unknown;
+      environmentName?: unknown;
+    };
+    if (
+      !sameValue(account.id, native.subscriptionId) ||
+      !sameValue(account.user?.name, native.username) ||
+      !sameValue(account.cloudName ?? account.environmentName, native.environmentName) ||
+      typeof account.tenantId !== 'string'
+    ) {
+      return false;
+    }
+    const knownTenant = nativeSubscriptionTenantLookup(account.id as string);
+    return (
+      sameValue(account.tenantId, knownTenant) ||
+      sameValue(account.tenantId, native.tenantId) ||
+      nativeSubscriptionTenantCanReconcile(account.id as string, account.tenantId)
+    );
+  });
+}
+
 function matchesCliAccount(
   account: {
     id?: unknown;
@@ -326,13 +356,14 @@ async function runCliLogin(
       Array.isArray(accounts) &&
       accounts.length > 0 &&
       (native
-        ? await verifyCliIdentity(
+        ? loginResponseMatchesNative(accounts, native) &&
+          (await verifyCliIdentity(
             az,
             native,
             ['--subscription', native.subscriptionId],
             true,
             tenantReconciliations
-          )
+          ))
         : await hasCliAccount(az)) &&
       generation === getNativeAuthGeneration() &&
       epoch === cliLoginEpoch;

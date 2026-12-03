@@ -429,6 +429,33 @@ function cliIdentityFromStatus(status: AzureLoginStatus): AzureCliCredentialIden
   };
 }
 
+function loginResponseContainsIdentity(
+  accounts: unknown[],
+  identity: AzureCliCredentialIdentity
+): boolean {
+  return accounts.some(value => {
+    if (!value || typeof value !== 'object') return false;
+    const account = value as {
+      id?: unknown;
+      tenantId?: unknown;
+      user?: { name?: unknown };
+      cloudName?: unknown;
+      environmentName?: unknown;
+    };
+    const cloudName = account.cloudName ?? account.environmentName;
+    return (
+      typeof account.id === 'string' &&
+      typeof account.tenantId === 'string' &&
+      typeof account.user?.name === 'string' &&
+      typeof cloudName === 'string' &&
+      account.id.toLowerCase() === identity.subscriptionId.toLowerCase() &&
+      account.tenantId.toLowerCase() === identity.tenantId.toLowerCase() &&
+      account.user.name.toLowerCase() === identity.username?.toLowerCase() &&
+      cloudName.toLowerCase() === identity.environmentName.toLowerCase()
+    );
+  });
+}
+
 /**
  * Verifies an existing CLI session for explicit reuse by the application.
  *
@@ -564,6 +591,13 @@ async function runCliLogin(): Promise<AzureLoginResult> {
       return {
         success: false,
         message: 'Azure CLI login did not expose a verifiable account identity.',
+      };
+    }
+    if (!loginResponseContainsIdentity(accounts, cliCredentialIdentity)) {
+      return {
+        success: false,
+        message:
+          'Azure CLI login did not return the account selected for the application. Sign in with the same account and retry.',
       };
     }
     if (!setAzureCliCredentialOwner('app', cliCredentialIdentity)) {

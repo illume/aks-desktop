@@ -269,6 +269,9 @@ describe('runAzCommand', () => {
         if (args[0] === 'cloud' && args[1] === 'show') {
           return Promise.resolve({ stdout: JSON.stringify(cloud), stderr: '' });
         }
+        if (args[0] === 'login') {
+          return Promise.resolve({ stdout: JSON.stringify([currentAccount]), stderr: '' });
+        }
         return Promise.resolve(commandResult);
       });
     }
@@ -452,8 +455,9 @@ describe('runAzCommand', () => {
       });
       acceptNative();
       registerNativeSubscriptionTenantLookup(() => selectedTenant, canReconcile, reconcile);
+      const loginOutput = JSON.stringify([{ ...account, tenantId: 'tenant-b' }]);
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') return Promise.resolve({ stdout: loginOutput, stderr: '' });
         if (args[0] === 'account') {
           return Promise.resolve({
             stdout: JSON.stringify({ ...account, tenantId: 'tenant-b' }),
@@ -467,7 +471,7 @@ describe('runAzCommand', () => {
       });
 
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual({
-        stdout: '[{}]',
+        stdout: loginOutput,
         stderr: '',
       });
       expect(canReconcile).toHaveBeenCalledWith('sub', 'tenant-b');
@@ -482,7 +486,12 @@ describe('runAzCommand', () => {
       acceptNative();
       registerNativeSubscriptionTenantLookup(() => selectedTenant, canReconcile, reconcile);
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') {
+          return Promise.resolve({
+            stdout: JSON.stringify([{ ...account, tenantId: 'unknown-tenant' }]),
+            stderr: '',
+          });
+        }
         if (args[0] === 'account') {
           return Promise.resolve({
             stdout: JSON.stringify({ ...account, tenantId: 'unknown-tenant' }),
@@ -513,7 +522,12 @@ describe('runAzCommand', () => {
       acceptNative();
       registerNativeSubscriptionTenantLookup(() => 'tenant-a', canReconcile, reconcile);
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') {
+          return Promise.resolve({
+            stdout: JSON.stringify([{ ...account, tenantId: 'tenant-b' }]),
+            stderr: '',
+          });
+        }
         if (args[0] === 'account') {
           return Promise.resolve({ stdout: JSON.stringify(cliAccount), stderr: '' });
         }
@@ -533,7 +547,12 @@ describe('runAzCommand', () => {
       acceptNative();
       registerNativeSubscriptionTenantLookup(() => 'tenant-a', canReconcile, reconcile);
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') {
+          return Promise.resolve({
+            stdout: JSON.stringify([{ ...account, tenantId: 'tenant-b' }]),
+            stderr: '',
+          });
+        }
         if (args[0] === 'account') {
           return Promise.resolve({
             stdout: JSON.stringify({ ...account, tenantId: 'tenant-b' }),
@@ -575,8 +594,9 @@ describe('runAzCommand', () => {
         )
       ).toBe(true);
       mocks.updateNativeAccountTenant.mockClear();
+      const loginOutput = JSON.stringify([{ ...account, id: subscriptionId, tenantId: tenantB }]);
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') return Promise.resolve({ stdout: loginOutput, stderr: '' });
         if (args[0] === 'account') {
           return Promise.resolve({
             stdout: JSON.stringify({
@@ -594,7 +614,7 @@ describe('runAzCommand', () => {
       });
 
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual({
-        stdout: '[{}]',
+        stdout: loginOutput,
         stderr: '',
       });
       expect(getNativeSubscriptionTenant(subscriptionId)).toBe(tenantB);
@@ -1233,9 +1253,10 @@ describe('runAzCommand', () => {
 
     test('keeps the login barrier until post-login verification completes', async () => {
       acceptNative();
+      const loginOutput = JSON.stringify([account]);
       let finishAccount!: (value: { stdout: string; stderr: string }) => void;
       mocks.execCommand.mockImplementation((_command: string, args: string[]) => {
-        if (args[0] === 'login') return Promise.resolve({ stdout: '[{}]', stderr: '' });
+        if (args[0] === 'login') return Promise.resolve({ stdout: loginOutput, stderr: '' });
         if (args[0] === 'account') return new Promise(resolve => (finishAccount = resolve));
         if (args[0] === 'cloud') {
           return Promise.resolve({ stdout: '{"name":"AzureCloud"}', stderr: '' });
@@ -1246,7 +1267,7 @@ describe('runAzCommand', () => {
       await Promise.resolve();
       await expect(runCommandAsync('az', ['group', 'list'])).resolves.toEqual(denied);
       finishAccount({ stdout: JSON.stringify(account), stderr: '' });
-      await expect(login).resolves.toEqual({ stdout: '[{}]', stderr: '' });
+      await expect(login).resolves.toEqual({ stdout: loginOutput, stderr: '' });
       expect(mocks.execCommand).toHaveBeenCalledWith('/bundled/az', [
         'account',
         'show',
@@ -1260,15 +1281,16 @@ describe('runAzCommand', () => {
     test('returns verified partial login results without stale tenant errors', async () => {
       acceptNative();
       mockCli();
+      const loginOutput = JSON.stringify([account]);
       mocks.execCommand.mockImplementationOnce(() =>
         Promise.resolve({
-          stdout: '[{"id":"sub","tenantId":"tenant"}]',
+          stdout: loginOutput,
           stderr: 'ERROR: authentication failed for an unrelated tenant',
         })
       );
 
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual({
-        stdout: '[{"id":"sub","tenantId":"tenant"}]',
+        stdout: loginOutput,
         stderr: '',
       });
     });
@@ -1281,6 +1303,21 @@ describe('runAzCommand', () => {
       );
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
       await expect(runCommandAsync('az', ['group', 'list'])).resolves.toEqual(denied);
+    });
+
+    test('rejects a verified cache account that was absent from the login response', async () => {
+      acceptNative();
+      mockCli();
+      mocks.execCommand.mockImplementationOnce(() =>
+        Promise.resolve({
+          stdout: JSON.stringify([
+            { ...account, id: 'other-sub', user: { name: 'other@example.com' } },
+          ]),
+          stderr: '',
+        })
+      );
+
+      await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
     });
 
     test('re-enables protected commands after explicit verified authorization', async () => {

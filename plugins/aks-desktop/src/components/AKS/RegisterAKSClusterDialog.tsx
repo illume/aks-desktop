@@ -552,8 +552,8 @@ export default function RegisterAKSClusterDialog({
         if (startResult.authRequired) {
           history.push(
             `/azure/login?redirect=${encodeURIComponent(
-              `${window.location.pathname}${window.location.search}`
-            )}`
+              `${history.location.pathname}${history.location.search}`
+            )}&proxyCli=1`
           );
           finishRegistration(isMountedRef.current, setLoading);
           return false;

@@ -67,7 +67,10 @@ vi.mock('../../utils/shared/openExternalUrl', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
-  useHistory: () => ({ push: vi.fn() }),
+  useHistory: () => ({
+    push: vi.fn(),
+    location: { pathname: '/c/edge-1', search: '?view=workloads' },
+  }),
 }));
 
 import {
