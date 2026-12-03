@@ -113,6 +113,13 @@ export async function stopAllProxies(): Promise<StartProxyResult> {
  */
 export function registerProxyLifecycleInvalidation(): () => void {
   if (typeof window === 'undefined') return () => {};
+  const invalidateProxies = () => {
+    void stopAllProxies().then(result => {
+      if (!result.success) {
+        console.error('Could not invalidate Azure cluster proxies:', result.error);
+      }
+    });
+  };
   const invalidate = (event: Event) => {
     if (
       event.type === 'azure-account-change' &&
@@ -120,15 +127,12 @@ export function registerProxyLifecycleInvalidation(): () => void {
     ) {
       return;
     }
-    void stopAllProxies().then(result => {
-      if (!result.success) {
-        console.error('Could not invalidate Azure cluster proxies:', result.error);
-      }
-    });
+    invalidateProxies();
   };
   window.addEventListener('azure-auth-update', invalidate);
   window.addEventListener('azure-account-change', invalidate);
   window.addEventListener(AZURE_SUBSCRIPTION_TENANT_CHANGE_EVENT, invalidate);
+  invalidateProxies();
   return () => {
     window.removeEventListener('azure-auth-update', invalidate);
     window.removeEventListener('azure-account-change', invalidate);

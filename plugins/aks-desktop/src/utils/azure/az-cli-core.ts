@@ -58,6 +58,7 @@ let nativeSubscriptionTenantCanReconcile: (
 ) => boolean = () => false;
 let nativeSubscriptionTenantReconcile: (subscriptionId: string, tenantId: string) => boolean = () =>
   false;
+let preservedCliLoginUsernames = new Set<string>();
 
 function commitTenantReconciliations(
   reconciliations: Array<{ subscriptionId: string; tenantId: string }>
@@ -116,6 +117,13 @@ export function allowCliOperations(): void {
 export function allowVerifiedCliOperations(): void {
   cliLoginFailed = false;
   allowCliOperations();
+}
+
+/** Preserves a pre-existing CLI identity while an app-owned login is pending. */
+export function preserveCliLoginUsername(username?: string): void {
+  preservedCliLoginUsernames = new Set(
+    typeof username === 'string' && username.trim() ? [username.toLowerCase()] : []
+  );
 }
 
 /** Registers the native discovery lookup without depending on the token module. */
@@ -336,13 +344,21 @@ async function hasCliAccount(az: string): Promise<boolean> {
   }
 }
 
-async function clearRejectedLoginAccounts(az: string, accounts: unknown): Promise<void> {
+async function clearRejectedLoginAccounts(
+  az: string,
+  accounts: unknown,
+  preservedUsernames: ReadonlySet<string>
+): Promise<void> {
   if (!Array.isArray(accounts)) return;
   const usernames = new Set(
     accounts.flatMap(value => {
       if (!value || typeof value !== 'object') return [];
       const username = (value as { user?: { name?: unknown } }).user?.name;
-      return typeof username === 'string' && username.trim() ? [username] : [];
+      return typeof username === 'string' &&
+        username.trim() &&
+        !preservedUsernames.has(username.toLowerCase())
+        ? [username]
+        : [];
     })
   );
   for (const username of usernames) {
@@ -358,6 +374,8 @@ async function runCliLogin(
   args: string[],
   epoch: number
 ): Promise<{ stdout: string; stderr: string }> {
+  const preservedUsernames = preservedCliLoginUsernames;
+  preservedCliLoginUsernames = new Set();
   try {
     const result = await execCommand(az, args);
     let accounts: unknown;
@@ -389,7 +407,7 @@ async function runCliLogin(
     }
     if (!valid) {
       cliLoginFailed = true;
-      await clearRejectedLoginAccounts(az, accounts);
+      await clearRejectedLoginAccounts(az, accounts, preservedUsernames);
       return isCommandError(result.stderr) ? result : { stdout: '', stderr: CLI_IDENTITY_ERROR };
     } else {
       cliLoginFailed = false;

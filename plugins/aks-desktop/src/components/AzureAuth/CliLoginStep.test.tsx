@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   isAzCliInstalled: vi.fn(),
   initiateCliLogin: vi.fn(),
   authorizeExistingCliLogin: vi.fn(),
+  getCliLoginStatus: vi.fn(),
   logoutAppOwnedCliCredentials: vi.fn(),
   allowAzureCliFallback: vi.fn(),
   logoutNative: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   getNativeAccount: vi.fn(),
   allowCliOperations: vi.fn(),
   allowVerifiedCliOperations: vi.fn(),
+  preserveCliLoginUsername: vi.fn(),
   blockCliOperations: vi.fn(),
 }));
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
@@ -32,9 +34,11 @@ vi.mock('../../utils/azure/az-cli-core', () => ({
   allowCliOperations: mocks.allowCliOperations,
   blockCliOperations: mocks.blockCliOperations,
   allowVerifiedCliOperations: mocks.allowVerifiedCliOperations,
+  preserveCliLoginUsername: mocks.preserveCliLoginUsername,
 }));
 vi.mock('../../utils/azure/az-auth', () => ({
   authorizeExistingCliLogin: mocks.authorizeExistingCliLogin,
+  getCliLoginStatus: mocks.getCliLoginStatus,
   initiateCliLogin: mocks.initiateCliLogin,
   logoutAppOwnedCliCredentials: mocks.logoutAppOwnedCliCredentials,
 }));
@@ -56,6 +60,7 @@ describe('CliLoginStep', () => {
     mocks.logoutNative.mockResolvedValue(true);
     mocks.authorizeExistingCliLogin.mockResolvedValue({ success: false, message: 'Not logged in' });
     mocks.logoutAppOwnedCliCredentials.mockResolvedValue({ success: true, message: 'done' });
+    mocks.getCliLoginStatus.mockResolvedValue({ isLoggedIn: false });
     mocks.getNativeAccount.mockReturnValue({
       username: 'user@example.com',
       tenantId: 'tenant',
@@ -144,6 +149,21 @@ describe('CliLoginStep', () => {
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Continue without Azure CLI' }));
     expect(onContinue).toHaveBeenCalledOnce();
+  });
+
+  test('preserves the pre-login external CLI username before browser sign-in', async () => {
+    mocks.getCliLoginStatus.mockResolvedValue({
+      isLoggedIn: true,
+      username: 'external@example.com',
+    });
+    mocks.initiateCliLogin.mockResolvedValue({ success: false, message: 'rejected' });
+    render(<CliLoginStep onContinue={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Azure CLI' }));
+
+    await waitFor(() =>
+      expect(mocks.preserveCliLoginUsername).toHaveBeenCalledWith('external@example.com')
+    );
   });
 
   test('ignores a completion after unmount', async () => {

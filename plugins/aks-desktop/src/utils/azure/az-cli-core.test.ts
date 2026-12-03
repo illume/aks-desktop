@@ -47,6 +47,7 @@ import {
   isCliNotFoundError,
   isValidGuid,
   needsRelogin,
+  preserveCliLoginUsername,
   registerNativeSubscriptionTenantLookup,
   runAzCommand,
   runCommandAsync,
@@ -1319,6 +1320,27 @@ describe('runAzCommand', () => {
 
       await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
       expect(mocks.execCommand).toHaveBeenCalledWith('/bundled/az', [
+        'logout',
+        '--username',
+        'other@example.com',
+      ]);
+    });
+
+    test('preserves a pre-existing external session rejected by the app login', async () => {
+      acceptNative();
+      mockCli();
+      preserveCliLoginUsername('other@example.com');
+      mocks.execCommand.mockImplementationOnce(() =>
+        Promise.resolve({
+          stdout: JSON.stringify([
+            { ...account, id: 'other-sub', user: { name: 'other@example.com' } },
+          ]),
+          stderr: '',
+        })
+      );
+
+      await expect(runCommandAsync('az', ['login'])).resolves.toEqual(denied);
+      expect(mocks.execCommand).not.toHaveBeenCalledWith('/bundled/az', [
         'logout',
         '--username',
         'other@example.com',

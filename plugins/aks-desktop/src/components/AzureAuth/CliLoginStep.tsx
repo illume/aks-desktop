@@ -6,6 +6,7 @@ import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   authorizeExistingCliLogin,
+  getCliLoginStatus,
   initiateCliLogin,
   logoutAppOwnedCliCredentials,
 } from '../../utils/azure/az-auth';
@@ -14,6 +15,7 @@ import {
   allowVerifiedCliOperations,
   blockCliOperations,
   isAzCliInstalled,
+  preserveCliLoginUsername,
 } from '../../utils/azure/az-cli-core';
 import {
   getAzureCliCredentialOwner,
@@ -87,6 +89,9 @@ export default function CliLoginStep({
       const cleanup = await logoutAppOwnedCliCredentials();
       if (!cleanup.success) throw new Error(cleanup.message);
       if (!mounted.current || continued.current) return;
+      const existing = await getCliLoginStatus();
+      if (!mounted.current || continued.current) return;
+      preserveCliLoginUsername(existing.isLoggedIn ? existing.username : undefined);
       const result = await initiateCliLogin();
       if (!mounted.current || continued.current) return;
       if (generation !== getNativeAuthGeneration()) {
