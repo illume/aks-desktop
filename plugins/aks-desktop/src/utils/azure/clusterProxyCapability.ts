@@ -19,9 +19,18 @@ export type StartClusterProxyCapability = (target: {
   resourceGroup: string;
 }) => Promise<ClusterProxyCapabilityResult>;
 
+/** Private capability for invalidating all desktop-owned cluster proxies. */
+export type StopClusterProxiesCapability = () => Promise<ClusterProxyCapabilityResult>;
+
 declare const startClusterProxy: StartClusterProxyCapability | undefined;
+declare const stopClusterProxies: StopClusterProxiesCapability | undefined;
 
 /** Returns the private proxy capability injected by Headlamp's plugin loader. */
 export function getStartClusterProxyCapability(): StartClusterProxyCapability | undefined {
   return typeof startClusterProxy === 'function' ? startClusterProxy : undefined;
+}
+
+/** Returns the private proxy invalidation capability injected by Headlamp. */
+export function getStopClusterProxiesCapability(): StopClusterProxiesCapability | undefined {
+  return typeof stopClusterProxies === 'function' ? stopClusterProxies : undefined;
 }

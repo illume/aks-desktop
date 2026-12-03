@@ -1,0 +1,481 @@
+diff --git a/app/electron/preload.test.ts b/app/electron/preload.test.ts
+--- a/app/electron/preload.test.ts
++++ b/app/electron/preload.test.ts
+@@ -103,6 +103,17 @@ describe('desktop preload API', () => {
+     });
+   });
+ 
++  it('requires the capability before stopping cluster proxies', async () => {
++    electronMocks.invoke.mockResolvedValue({ success: true });
++
++    await expect(
++      desktopApi.stopClusterProxies('0123456789abcdef0123456789abcdef')
++    ).resolves.toEqual({ success: true });
++    expect(electronMocks.invoke).toHaveBeenCalledWith('stop-cluster-proxies', {
++      capabilitySecret: '0123456789abcdef0123456789abcdef',
++    });
++  });
++
+   it('exposes Electron development mode to a built renderer', () => {
+     expect(desktopApi.isDevelopment).toBe(true);
+   });
+@@ -156,49 +167,6 @@ describe('desktop preload API', () => {
+     expect(electronMocks.on).not.toHaveBeenCalled();
+   });
+ 
+-  it('exposes only capability-bound Azure OAuth requests', async () => {
+-    electronMocks.invoke.mockResolvedValue({ success: true });
+-    const capability = 'a'.repeat(64);
+-    const sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+-
+-    await desktopApi.azureOAuth.start(capability, sessionId, 'AzureCloud', 'https://arm/.default');
+-    await desktopApi.azureOAuth.status(capability, sessionId);
+-    await desktopApi.azureOAuth.getToken(capability, sessionId, 'https://graph/.default', 'tenant');
+-    await desktopApi.azureOAuth.getToken(
+-      capability,
+-      sessionId,
+-      'https://graph/.default',
+-      'tenant',
+-      'rejected-bearer'
+-    );
+-    await desktopApi.azureOAuth.cancel(capability, sessionId);
+-    await desktopApi.azureOAuth.logout(capability, sessionId);
+-
+-    expect(electronMocks.invoke.mock.calls).toEqual([
+-      [
+-        'azure-oauth-start',
+-        { capability, sessionId, cloud: 'AzureCloud', scope: 'https://arm/.default' },
+-      ],
+-      ['azure-oauth-status', { capability, sessionId }],
+-      [
+-        'azure-oauth-token',
+-        { capability, sessionId, scope: 'https://graph/.default', tenantId: 'tenant' },
+-      ],
+-      [
+-        'azure-oauth-token',
+-        {
+-          capability,
+-          sessionId,
+-          scope: 'https://graph/.default',
+-          tenantId: 'tenant',
+-          rejectedToken: 'rejected-bearer',
+-        },
+-      ],
+-      ['azure-oauth-cancel', { capability, sessionId }],
+-      ['azure-oauth-logout', { capability, sessionId }],
+-    ]);
+-  });
+-
+   it('falls back to removing the provided listener', () => {
+     const listener = vi.fn();
+     desktopApi.receive('locale', listener);
+diff --git a/app/electron/preload.ts b/app/electron/preload.ts
+--- a/app/electron/preload.ts
++++ b/app/electron/preload.ts
+@@ -22,11 +22,6 @@ import type { ClusterProxyTarget, StartProxyResult } from './proxies';
+ // not import that main-process module.
+ const GITHUB_OAUTH_START = 'github-oauth-start';
+ const GITHUB_OAUTH_REFRESH = 'github-oauth-refresh';
+-const AZURE_OAUTH_START = 'azure-oauth-start';
+-const AZURE_OAUTH_STATUS = 'azure-oauth-status';
+-const AZURE_OAUTH_TOKEN = 'azure-oauth-token';
+-const AZURE_OAUTH_CANCEL = 'azure-oauth-cancel';
+-const AZURE_OAUTH_LOGOUT = 'azure-oauth-logout';
+ 
+ /** GitHub OAuth result delivered by the main process. */
+ interface GitHubOAuthResult {
+@@ -37,19 +32,6 @@ interface GitHubOAuthResult {
+   error?: string;
+ }
+ 
+-/** Azure OAuth result delivered only to an authorized plugin capability. */
+-interface AzureOAuthResult {
+-  success: boolean;
+-  error?: string;
+-  code?: string;
+-  sessionExpired?: boolean;
+-  pending?: boolean;
+-  account?: { username?: string; tenantId?: string };
+-  prompt?: { userCode: string; verificationUri: string; message: string };
+-  accessToken?: string;
+-  expiresOnTimestamp?: number;
+-}
+-
+ // Keeps the mapping between a caller-provided listener and the wrapped one we
+ // actually register with ipcRenderer, so removeListener can still unsubscribe
+ // the listener when callers pass the original function reference.
+@@ -77,6 +59,9 @@ contextBridge.exposeInMainWorld('desktopApi', {
+     capabilitySecret: string
+   ): Promise<StartProxyResult> =>
+     ipcRenderer.invoke('start-cluster-proxy', { ...target, capabilitySecret }),
++  /** Stops desktop-owned proxies only when the caller supplies its scoped capability. */
++  stopClusterProxies: (capabilitySecret: string): Promise<StartProxyResult> =>
++    ipcRenderer.invoke('stop-cluster-proxies', { capabilitySecret }),
+   send: (channel: string, data: unknown) => {
+     // allowed channels
+     const validChannels = [
+@@ -252,37 +237,6 @@ contextBridge.exposeInMainWorld('desktopApi', {
+       ipcRenderer.invoke(GITHUB_OAUTH_REFRESH, { capability, refreshToken }),
+   },
+ 
+-  /** Capability-bound Azure device-code authentication in Electron's main process. */
+-  azureOAuth: {
+-    start: (
+-      capability: string,
+-      sessionId: string,
+-      cloud: string,
+-      scope: string
+-    ): Promise<AzureOAuthResult> =>
+-      ipcRenderer.invoke(AZURE_OAUTH_START, { capability, sessionId, cloud, scope }),
+-    status: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
+-      ipcRenderer.invoke(AZURE_OAUTH_STATUS, { capability, sessionId }),
+-    getToken: (
+-      capability: string,
+-      sessionId: string,
+-      scope: string,
+-      tenantId?: string,
+-      rejectedToken?: string
+-    ): Promise<AzureOAuthResult> =>
+-      ipcRenderer.invoke(AZURE_OAUTH_TOKEN, {
+-        capability,
+-        sessionId,
+-        scope,
+-        tenantId,
+-        ...(rejectedToken !== undefined && { rejectedToken }),
+-      }),
+-    cancel: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
+-      ipcRenderer.invoke(AZURE_OAUTH_CANCEL, { capability, sessionId }),
+-    logout: (capability: string, sessionId: string): Promise<AzureOAuthResult> =>
+-      ipcRenderer.invoke(AZURE_OAUTH_LOGOUT, { capability, sessionId }),
+-  },
+-
+   /** @returns Legal documents declared by the packaged application manifest. */
+   getLegalDocuments: (): Promise<LegalDocumentSummary[]> =>
+     ipcRenderer.invoke('get-legal-documents'),
+diff --git a/app/electron/proxies.test.ts b/app/electron/proxies.test.ts
+--- a/app/electron/proxies.test.ts
++++ b/app/electron/proxies.test.ts
+@@ -108,6 +108,10 @@ function portProbe(available = true) {
+ 
+ /** Registers proxy handlers and returns the start handler. */
+ function startHandler(capabilitySecret = PROXY_CAPABILITY) {
++  return proxyHandlers(capabilitySecret)['start-cluster-proxy'];
++}
++
++function proxyHandlers(capabilitySecret = PROXY_CAPABILITY) {
+   const handlers: Record<string, (...args: any[]) => Promise<StartProxyResult>> = {};
+   const ipcMain = {
+     removeHandler: vi.fn((channel: string) => delete handlers[channel]),
+@@ -118,7 +122,7 @@ function startHandler(capabilitySecret = PROXY_CAPABILITY) {
+   setupProxyHandlers({ id: 1 } as Electron.BrowserWindow, ipcMain, capabilitySecret, async () => ({
+     PATH: '/test/bin',
+   }));
+-  return handlers['start-cluster-proxy'];
++  return handlers;
+ }
+ 
+ /** Creates an IPC mock that rejects duplicate handlers like Electron. */
+@@ -524,6 +528,46 @@ describe('cluster proxy handler', () => {
+     expect(spawnMock).not.toHaveBeenCalled();
+   });
+ 
++  it('rejects stop callers without the scoped capability', async () => {
++    const stop = proxyHandlers()['stop-cluster-proxies'];
++
++    await expect(
++      stop({} as Electron.IpcMainInvokeEvent, { capabilitySecret: 'invalid-capability' })
++    ).resolves.toEqual({
++      success: false,
++      error: 'Cluster proxy capability is invalid.',
++    });
++  });
++
++  it('stops tracked proxies without permanently disabling later starts', async () => {
++    await withPlatform('linux', async () => {
++      const firstChild = proxyChild(1111);
++      const secondChild = proxyChild(2222);
++      spawnMock.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
++      const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
++      const handlers = proxyHandlers();
++      const start = handlers['start-cluster-proxy'];
++      const stop = handlers['stop-cluster-proxies'];
++
++      const first = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-a'));
++      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1));
++      firstChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-a' context\n");
++      await expect(first).resolves.toEqual({ success: true });
++
++      const stopped = stop({} as Electron.IpcMainInvokeEvent, {
++        capabilitySecret: PROXY_CAPABILITY,
++      });
++      await vi.waitFor(() => expect(kill).toHaveBeenCalledWith(-1111, 'SIGKILL'));
++      firstChild.emit('exit', null, 'SIGKILL');
++      await expect(stopped).resolves.toEqual({ success: true });
++
++      const restarted = start({} as Electron.IpcMainInvokeEvent, proxyRequest('cluster-b'));
++      await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2));
++      secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
++      await expect(restarted).resolves.toEqual({ success: true });
++    });
++  });
++
+   it.each([
+     { ...proxyRequest('cluster;calc'), cluster: 'cluster;calc' },
+     { ...proxyRequest('cluster-a'), subscriptionId: 'sub && calc' },
+@@ -641,8 +685,9 @@ describe('cluster proxy handler', () => {
+     secondChild.stdout.emit('data', "Start sending kubectl requests on 'cluster-b' context\n");
+     await expect(second).resolves.toEqual({ success: true });
+ 
+-    expect(ipcMain.removeHandler).toHaveBeenCalledTimes(2);
++    expect(ipcMain.removeHandler).toHaveBeenCalledTimes(4);
+     expect(handlers.has('start-cluster-proxy')).toBe(true);
++    expect(handlers.has('stop-cluster-proxies')).toBe(true);
+   });
+ 
+   it('drains proxy output for the child lifetime', async () => {
+diff --git a/app/electron/proxies.ts b/app/electron/proxies.ts
+--- a/app/electron/proxies.ts
++++ b/app/electron/proxies.ts
+@@ -134,6 +134,7 @@ interface ProxyStart {
+ const proxyChildren = new Set<ProxyChildEntry>();
+ const startingProxies = new Map<string, Promise<StartProxyResult>>();
+ let proxyStartQueue: Promise<unknown> = Promise.resolve();
++let proxyLifecycleGeneration = 0;
+ let isShuttingDown = false;
+ 
+ const READY_MATCH_TAIL_CHARS = 256;
+@@ -717,10 +718,28 @@ async function startProxy<TTarget extends ManagedProxyTarget>(
+  * @returns A promise that settles after every tracked proxy tree terminates.
+  */
+ export async function killAllProxies(): Promise<void> {
++  proxyLifecycleGeneration++;
+   isShuttingDown = true;
+   await Promise.all([...proxyChildren].map(entry => terminateChildEntry(entry, true)));
+ }
+ 
++/**
++ * Stops all currently managed proxies without preventing a later start.
++ *
++ * Starts queued before the invalidation settle first and are then terminated
++ * with the rest of the tracked proxy set.
++ */
++export async function stopAllProxies(): Promise<StartProxyResult> {
++  proxyLifecycleGeneration++;
++  await proxyStartQueue;
++  const results = await Promise.all(
++    [...proxyChildren].map(entry => terminateChildEntry(entry, true))
++  );
++  return results.every(Boolean)
++    ? { success: true }
++    : { success: false, error: 'One or more cluster proxies could not be terminated.' };
++}
++
+ /**
+  * Registers a capability-protected IPC handler for one managed proxy provider.
+  *
+@@ -766,11 +785,18 @@ export function setupManagedProxyHandler<TTarget extends ManagedProxyTarget>(
+ 
+     const target = validation.target;
+     const targetKey = proxyTargetKey(provider, target);
++    const lifecycleGeneration = proxyLifecycleGeneration;
+     const existingStart = startingProxies.get(targetKey);
+     if (existingStart) {
+       return existingStart;
+     }
+     const started = proxyStartQueue.then(async () => {
++      if (isShuttingDown) {
++        return { success: false, error: 'The app is shutting down.' };
++      }
++      if (lifecycleGeneration !== proxyLifecycleGeneration) {
++        return { success: false, error: 'The cluster proxy start was invalidated.' };
++      }
+       const sameClusterEntries = liveChildrenForCluster(target.cluster);
+       const exactTarget = liveChildForTarget(provider, target);
+       const reusableTarget =
+@@ -874,4 +900,17 @@ export function setupProxyHandlers(
+     getEnvironment,
+     authorizeEvent
+   );
++  ipcMain.removeHandler('stop-cluster-proxies');
++  ipcMain.handle('stop-cluster-proxies', async (event, request): Promise<StartProxyResult> => {
++    if (authorizeEvent && !authorizeEvent(event)) {
++      return { success: false, error: 'Cluster proxy caller is invalid.' };
++    }
++    const data = (request ?? {}) as { capabilitySecret?: unknown };
++    const currentCapabilitySecret =
++      typeof capabilitySecret === 'function' ? capabilitySecret() : capabilitySecret;
++    if (data.capabilitySecret !== currentCapabilitySecret) {
++      return { success: false, error: 'Cluster proxy capability is invalid.' };
++    }
++    return stopAllProxies();
++  });
+ }
+diff --git a/frontend/src/plugin/clusterProxy.test.ts b/frontend/src/plugin/clusterProxy.test.ts
+--- a/frontend/src/plugin/clusterProxy.test.ts
++++ b/frontend/src/plugin/clusterProxy.test.ts
+@@ -30,14 +30,16 @@ describe('isTrustedClusterProxyPlugin', () => {
+ 
+ describe('getClusterProxyArgValues', () => {
+   it('injects a proxy starter with the private capability for AKS Desktop', async () => {
+-    const invokeProxy = vi.fn().mockResolvedValue({ success: true });
++    const startProxy = vi.fn().mockResolvedValue({ success: true });
++    const stopProxies = vi.fn().mockResolvedValue({ success: true });
+     const [args, values] = getClusterProxyArgValues(
+       true,
+-      invokeProxy,
++      startProxy,
++      stopProxies,
+       '0123456789abcdef0123456789abcdef'
+     );
+ 
+-    expect(args).toEqual(['startClusterProxy']);
++    expect(args).toEqual(['startClusterProxy', 'stopClusterProxies']);
+     await expect(
+       (values[0] as Function)({
+         cluster: 'cluster-a',
+@@ -45,7 +47,7 @@ describe('getClusterProxyArgValues', () => {
+         resourceGroup: 'valid-rg',
+       })
+     ).resolves.toEqual({ success: true });
+-    expect(invokeProxy).toHaveBeenCalledWith(
++    expect(startProxy).toHaveBeenCalledWith(
+       {
+         cluster: 'cluster-a',
+         subscriptionId: '00000000-0000-0000-0000-000000000000',
+@@ -53,23 +55,34 @@ describe('getClusterProxyArgValues', () => {
+       },
+       '0123456789abcdef0123456789abcdef'
+     );
++    await expect((values[1] as Function)()).resolves.toEqual({ success: true });
++    expect(stopProxies).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef');
+   });
+ 
+   it('does not expose proxy startup to another plugin', () => {
+-    const invokeProxy = vi.fn();
++    const startProxy = vi.fn();
++    const stopProxies = vi.fn();
+ 
+     expect(
+-      getClusterProxyArgValues(false, invokeProxy, '0123456789abcdef0123456789abcdef')
++      getClusterProxyArgValues(
++        false,
++        startProxy,
++        stopProxies,
++        '0123456789abcdef0123456789abcdef'
++      )
+     ).toEqual([[], []]);
+-    expect(invokeProxy).not.toHaveBeenCalled();
++    expect(startProxy).not.toHaveBeenCalled();
++    expect(stopProxies).not.toHaveBeenCalled();
+   });
+ 
+   it('does not create a capability without a preload bridge or secret', () => {
+-    expect(getClusterProxyArgValues(true, undefined, '0123456789abcdef0123456789abcdef')).toEqual([
+-      [],
+-      [],
+-    ]);
+-    expect(getClusterProxyArgValues(true, vi.fn(), undefined)).toEqual([[], []]);
+-    expect(getClusterProxyArgValues(true, vi.fn(), 731 as any)).toEqual([[], []]);
++    expect(
++      getClusterProxyArgValues(true, undefined, vi.fn(), '0123456789abcdef0123456789abcdef')
++    ).toEqual([[], []]);
++    expect(
++      getClusterProxyArgValues(true, vi.fn(), undefined, '0123456789abcdef0123456789abcdef')
++    ).toEqual([[], []]);
++    expect(getClusterProxyArgValues(true, vi.fn(), vi.fn(), undefined)).toEqual([[], []]);
++    expect(getClusterProxyArgValues(true, vi.fn(), vi.fn(), 731 as any)).toEqual([[], []]);
+   });
+ });
+diff --git a/frontend/src/plugin/clusterProxy.ts b/frontend/src/plugin/clusterProxy.ts
+--- a/frontend/src/plugin/clusterProxy.ts
++++ b/frontend/src/plugin/clusterProxy.ts
+@@ -41,12 +41,15 @@ export interface StartClusterProxyResult {
+ 
+ /** Proxy function injected into the authorized AKS Desktop plugin. */
+ export type StartClusterProxy = (target: ClusterProxyTarget) => Promise<StartClusterProxyResult>;
++export type StopClusterProxies = () => Promise<StartClusterProxyResult>;
+ 
+ type DesktopStartClusterProxy = (
+   target: ClusterProxyTarget,
+   capabilitySecret: string
+ ) => Promise<StartClusterProxyResult>;
+ 
++type DesktopStopClusterProxies = (capabilitySecret: string) => Promise<StartClusterProxyResult>;
++
+ /** Returns whether desktop-attested provenance permits the Azure proxy capability. */
+ export function isTrustedClusterProxyPlugin(
+   isAksDesktop: boolean,
+@@ -61,17 +64,20 @@ export function isTrustedClusterProxyPlugin(
+  *
+  * @param isAksDesktop - Whether package name and installation path identify AKS Desktop.
+  * @param desktopStartClusterProxy - Private preload bridge captured before plugins run.
++ * @param desktopStopClusterProxies - Private preload bridge for lifecycle invalidation.
+  * @param capabilitySecret - Desktop-generated bearer granted only to trusted AKS Desktop installs.
+  * @returns Matching argument names and values, or empty arrays for unauthorized callers.
+  */
+ export function getClusterProxyArgValues(
+   isAksDesktop: boolean,
+   desktopStartClusterProxy: DesktopStartClusterProxy | undefined,
++  desktopStopClusterProxies: DesktopStopClusterProxies | undefined,
+   capabilitySecret: string | undefined
+ ): [string[], unknown[]] {
+   if (
+     !isAksDesktop ||
+     !desktopStartClusterProxy ||
++    !desktopStopClusterProxies ||
+     typeof capabilitySecret !== 'string' ||
+     !/^[0-9a-f]{32}$/.test(capabilitySecret)
+   ) {
+@@ -80,5 +86,10 @@ export function getClusterProxyArgValues(
+ 
+   const startClusterProxy: StartClusterProxy = target =>
+     desktopStartClusterProxy(target, capabilitySecret);
+-  return [['startClusterProxy'], [startClusterProxy]];
++  const stopClusterProxies: StopClusterProxies = () =>
++    desktopStopClusterProxies(capabilitySecret);
++  return [
++    ['startClusterProxy', 'stopClusterProxies'],
++    [startClusterProxy, stopClusterProxies],
++  ];
+ }
+diff --git a/frontend/src/plugin/index.ts b/frontend/src/plugin/index.ts
+--- a/frontend/src/plugin/index.ts
++++ b/frontend/src/plugin/index.ts
+@@ -53,7 +53,6 @@ import * as Utils from '../lib/util';
+ import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
+ import store from '../redux/stores/store';
+ import * as stateless from '../stateless/index';
+-import { captureAzureOAuthBridge, getPluginAzureOAuthArgValues } from './azureOAuth';
+ import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
+ import {
+   createPluginRunCommand,
+@@ -670,8 +669,8 @@ export async function fetchAndExecutePlugins(
+   const pluginDesktopApiReceive = window?.desktopApi?.receive;
+   const pluginRegisterCluster = window?.desktopApi?.registerCluster;
+   const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
++  const pluginStopClusterProxies = window?.desktopApi?.stopClusterProxies;
+   const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
+-  const pluginAzureOAuthBridge = captureAzureOAuthBridge(window?.desktopApi?.azureOAuth);
+   const internalRunCommand = runCommand;
+   const PrivateFunction = Function;
+   const internalRunPlugin = runPlugin;
+@@ -747,18 +746,11 @@ export async function fetchAndExecutePlugins(
+             argumentValues.push(productRunCommand, pluginPath);
+           }
+ 
+-          const [azureOAuthArgs, azureOAuthValues] = getPluginAzureOAuthArgValues(
+-            commandCapabilities,
+-            packageInfosToExecute[index],
+-            pluginAzureOAuthBridge
+-          );
+-          argumentNames.push(...azureOAuthArgs);
+-          argumentValues.push(...azureOAuthValues);
+-
+           if (isPackage['aks-desktop']) {
+             const [proxyArgs, proxyValues] = getClusterProxyArgValues(
+               isTrustedAksDesktop,
+               pluginStartClusterProxy,
++              pluginStopClusterProxies,
+               clusterProxyCapability
+             );
+             argumentNames.push(...proxyArgs);

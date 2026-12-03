@@ -19,7 +19,7 @@ const { isRunCommandAllowed } = require(
 const { createProductTemplate } = require(
   path.join(ROOT_DIR, 'packages', 'headlamp-source', 'src', 'lib', 'product-manifest.ts')
 );
-const { getStartClusterProxyCapability } = require(
+const { getStartClusterProxyCapability, getStopClusterProxiesCapability } = require(
   path.join(
     ROOT_DIR,
     'plugins',
@@ -44,18 +44,26 @@ function productManifest() {
 
 const integrationGlobal = globalThis as typeof globalThis & {
   __aksProxyCapability?: (target: unknown) => Promise<unknown>;
+  __aksStopProxyCapability?: () => Promise<unknown>;
   __aksProxyResult?: Promise<unknown>;
+  __aksStopProxyResult?: Promise<unknown>;
 };
 
 test.afterEach(() => {
   delete integrationGlobal.__aksProxyCapability;
+  delete integrationGlobal.__aksStopProxyCapability;
   delete integrationGlobal.__aksProxyResult;
+  delete integrationGlobal.__aksStopProxyResult;
 });
 
 test('the Headlamp loader injects the private cluster proxy capability', async () => {
   const calls: unknown[] = [];
   const desktopStartClusterProxy = async (target: unknown) => {
     calls.push(target);
+    return { success: true };
+  };
+  const desktopStopClusterProxies = async () => {
+    calls.push('stop');
     return { success: true };
   };
   const errors: unknown[] = [];
@@ -67,6 +75,8 @@ test('the Headlamp loader injects the private cluster proxy capability', async (
   const source = `
     globalThis.__aksProxyCapability = (${getStartClusterProxyCapability.toString()})();
     globalThis.__aksProxyResult = globalThis.__aksProxyCapability(${JSON.stringify(target)});
+    globalThis.__aksStopProxyCapability = (${getStopClusterProxiesCapability.toString()})();
+    globalThis.__aksStopProxyResult = globalThis.__aksStopProxyCapability();
   `;
 
   runPlugin(
@@ -75,13 +85,14 @@ test('the Headlamp loader injects the private cluster proxy capability', async (
     '0.9.0',
     (error: unknown) => errors.push(error),
     Function,
-    ['startClusterProxy'],
-    [desktopStartClusterProxy]
+    ['startClusterProxy', 'stopClusterProxies'],
+    [desktopStartClusterProxy, desktopStopClusterProxies]
   );
 
   assert.deepEqual(errors, []);
   assert.deepEqual(await integrationGlobal.__aksProxyResult, { success: true });
-  assert.deepEqual(calls, [target]);
+  assert.deepEqual(await integrationGlobal.__aksStopProxyResult, { success: true });
+  assert.deepEqual(calls, [target, 'stop']);
 });
 
 test('the Headlamp loader does not expose a capability it did not inject', () => {

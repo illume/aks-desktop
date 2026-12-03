@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0.
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { installMemoryStorage } from '../test/memoryStorage';
 
 const mocks = vi.hoisted(() => ({
   command: vi.fn(),
@@ -59,6 +60,7 @@ async function reload() {
 
 describe('Azure authentication policy across renderer reloads', () => {
   beforeEach(() => {
+    installMemoryStorage();
     localStorage.clear();
     vi.resetModules();
     cliAccount = CLI_ACCOUNT;
@@ -274,5 +276,24 @@ describe('Azure authentication policy across renderer reloads', () => {
     write.mockRestore();
     app = await reload();
     expect(await app.auth.getLoginStatus()).toMatchObject({ isLoggedIn: false });
+  });
+
+  test('persists scoped ownership without storing CLI credentials', async () => {
+    const policy = await import('./azure-auth-policy');
+    const identity = {
+      username: 'native@example.com',
+      tenantId: CLI_ACCOUNT.tenantId,
+      subscriptionId: CLI_ACCOUNT.id,
+      environmentName: 'AzureCloud',
+    };
+
+    expect(policy.setAzureCliCredentialOwner('app', identity)).toBe(true);
+    expect(policy.getAzureCliCredentialOwner()).toEqual({ owner: 'app', identity });
+    expect(localStorage.getItem('aks-desktop:azure-cli-credential-owner')).not.toContain('token');
+    vi.resetModules();
+    const reloaded = await import('./azure-auth-policy');
+    expect(reloaded.getAzureCliCredentialOwner()).toEqual({ owner: 'app', identity });
+    expect(reloaded.clearAzureCliCredentialOwner()).toBe(true);
+    expect(reloaded.getAzureCliCredentialOwner()).toBeUndefined();
   });
 });

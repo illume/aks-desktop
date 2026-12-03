@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const mockClusterRequest = vi.hoisted(() => vi.fn());
 const mockRequest = vi.hoisted(() => vi.fn());
 const mockStartClusterProxy = vi.hoisted(() => vi.fn());
+const mockStopClusterProxies = vi.hoisted(() => vi.fn());
 const mockRunCommandAsync = vi.hoisted(() => vi.fn());
 const mockWithVerifiedCliCapabilityAccess = vi.hoisted(() => vi.fn());
 const mockGetAzureCloudEndpoints = vi.hoisted(() => vi.fn());
@@ -40,7 +41,9 @@ import {
   checkClusterReachable,
   getClusterCurrentState,
   isClusterInKubeconfig,
+  registerProxyLifecycleInvalidation,
   startProxy,
+  stopAllProxies,
   verifyAksHybridEdgeCluster,
 } from './aksHybridEdgeProxy';
 import { azCliCredential, AzTokenError } from './az-token';
@@ -85,6 +88,8 @@ describe('aksHybridEdgeProxy — injected app capability', () => {
       })
     );
     vi.stubGlobal('startClusterProxy', mockStartClusterProxy);
+    mockStopClusterProxies.mockResolvedValue({ success: true });
+    vi.stubGlobal('stopClusterProxies', mockStopClusterProxies);
   });
 
   afterEach(() => {
@@ -123,10 +128,28 @@ describe('aksHybridEdgeProxy — injected app capability', () => {
 
     await expect(startProxy(targetA)).resolves.toEqual({
       success: false,
+      authRequired: true,
       error:
-        'Azure CLI must be signed in with the same account, tenant, cloud, and subscription before starting the proxy.',
+        'Azure CLI proxy access requires an explicit sign-in with the same account, tenant, cloud, and subscription.',
     });
     expect(mockStartClusterProxy).not.toHaveBeenCalled();
+  });
+
+  test('stops desktop-owned proxies through the injected lifecycle capability', async () => {
+    await expect(stopAllProxies()).resolves.toEqual({ success: true });
+    expect(mockStopClusterProxies).toHaveBeenCalledOnce();
+  });
+
+  test('invalidates running proxies when Azure authentication changes', async () => {
+    const cleanup = registerProxyLifecycleInvalidation();
+
+    window.dispatchEvent(new CustomEvent('azure-auth-update'));
+    window.dispatchEvent(new CustomEvent('azure-account-change'));
+
+    await vi.waitFor(() => expect(mockStopClusterProxies).toHaveBeenCalledTimes(2));
+    cleanup();
+    window.dispatchEvent(new CustomEvent('azure-auth-update'));
+    expect(mockStopClusterProxies).toHaveBeenCalledTimes(2);
   });
 });
 

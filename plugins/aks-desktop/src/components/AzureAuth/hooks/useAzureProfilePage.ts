@@ -7,6 +7,7 @@ import { useHistory } from 'react-router-dom';
 import { useAzureAuth } from '../../../hooks/useAzureAuth';
 import { trackError } from '../../../telemetry';
 import { trackAksFeature } from '../../../telemetry/aksFeature';
+import { stopAllProxies } from '../../../utils/azure/aksHybridEdgeProxy';
 import { PROFILE_REDIRECT_DELAY_MS } from '../../../utils/constants/timing';
 
 function trackLogoutFailure() {
@@ -114,24 +115,28 @@ export function useAzureProfilePage(): UseAzureProfilePageResult {
       'Azure sign-out could not be saved. Azure CLI accounts may be reused after the app reloads. Retry sign-out.'
     );
     try {
+      const proxyStop = await stopAllProxies();
+      if (!proxyStop.success) {
+        trackLogoutFailure();
+        setLogoutError(
+          `${t('Cluster proxies could not be stopped safely:')} ${
+            proxyStop.error || t('Active cluster proxies could not be stopped.')
+          }`
+        );
+        setLoggingOut(false);
+        return;
+      }
       const { logoutNative } = await import('../../../utils/azure/native-auth');
       policyNotSaved = (await logoutNative()) === false;
       nativeSignedOut = true;
       window.dispatchEvent(new CustomEvent('azure-auth-update'));
-      // Dynamic import avoids circular dependencies at module load time.
-      const { runCommandAsync, isCliNotFoundError } = await import(
-        '../../../utils/azure/az-cli-core'
-      );
-      const result = await runCommandAsync('az', ['logout']);
+      const { logoutAppOwnedCliCredentials } = await import('../../../utils/azure/az-auth');
+      const result = await logoutAppOwnedCliCredentials();
       if (!isCurrentLogoutAttempt(attemptGeneration)) {
         return;
       }
-      const stderr = result.stderr?.trim() ?? '';
-      let cliUnavailable = false;
-      if (stderr && (isCliNotFoundError(stderr) || /there are no active accounts/i.test(stderr))) {
-        cliUnavailable = true;
-      } else if (stderr && !stderr.split('\n').every(line => line.trim().startsWith('WARNING:'))) {
-        console.error('Azure CLI logout error:', stderr);
+      if (!result.success) {
+        console.error('Azure CLI logout error:', result.message);
         trackLogoutFailure();
         setLogoutError(
           t(
@@ -144,16 +149,11 @@ export function useAzureProfilePage(): UseAzureProfilePageResult {
 
       if (policyNotSaved) {
         trackLogoutFailure();
-        setLogoutError(
-          (cliUnavailable ? `${t('Azure CLI was not available.')} ` : '') + policyWarning
-        );
+        setLogoutError(policyWarning);
         setLoggingOut(false);
         return;
       }
-
-      if (cliUnavailable) {
-        setLogoutNotice(t('Azure CLI was not available. Native Azure sign-out completed.'));
-      }
+      setLogoutNotice(t('Proxy sessions were stopped and native Azure sign-out completed.'));
       trackAksFeature('aksd.auth-logout', 'succeeded');
 
       // Stay in loggingOut=true state until the component unmounts on redirect.

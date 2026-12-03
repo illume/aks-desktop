@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   onRegistrationStarted: vi.fn(),
   registerAKSCluster: vi.fn(),
   renderPure: vi.fn(),
+  push: vi.fn(),
   replace: vi.fn(),
   setClusterSettings: vi.fn(),
   startProxy: vi.fn(),
@@ -67,7 +68,7 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
-  useHistory: () => ({ replace: mocks.replace }),
+  useHistory: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
 
 vi.mock('../../hooks/useAzureAuth', () => ({
@@ -1145,5 +1146,22 @@ describe('RegisterAKSClusterDialog telemetry', () => {
       phase: 'failed',
     });
     expect(mocks.onRegistrationFinished).toHaveBeenCalledWith('failed');
+  });
+
+  test('routes Arc proxy authentication failures to explicit CLI sign-in', async () => {
+    selection.current = arcCluster;
+    mocks.startProxy.mockResolvedValue({
+      success: false,
+      authRequired: true,
+      error: 'Azure CLI sign-in required',
+    });
+    renderDialog();
+    selectRequiredValues();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Register' }));
+
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledOnce());
+    expect(mocks.push).toHaveBeenCalledWith(expect.stringMatching(/^\/azure\/login\?redirect=/));
+    expect(mocks.verifyAksHybridEdgeCluster).not.toHaveBeenCalled();
   });
 });

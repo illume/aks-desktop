@@ -66,6 +66,10 @@ vi.mock('../../utils/shared/openExternalUrl', () => ({
   openExternalUrl: vi.fn(),
 }));
 
+vi.mock('react-router-dom', () => ({
+  useHistory: () => ({ push: vi.fn() }),
+}));
+
 import {
   AksHybridEdgeProxyMenuItem,
   AksHybridEdgeProxyStartDialog,

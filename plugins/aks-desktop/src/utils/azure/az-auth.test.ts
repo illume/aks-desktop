@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { LOGIN_POLL_INTERVAL_MS } from '../constants/timing';
+import { installMemoryStorage } from '../test/memoryStorage';
 
 const mocks = vi.hoisted(() => ({
   isAzCliLoggedIn: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('./native-auth', () => ({
 }));
 
 import {
+  authorizeExistingCliLogin,
   getCliLoginStatus,
   getLoginStatus,
   getNativeLoginStatus,
@@ -53,8 +55,10 @@ import {
   initiateCliLogin,
   initiateLogin,
   login,
+  logoutAppOwnedCliCredentials,
   monitorLoginStatus,
 } from './az-auth';
+import { clearAzureCliCredentialOwner, setAzureCliCredentialOwner } from './azure-auth-policy';
 
 beforeEach(() => {
   mocks.getNativeAccount.mockReturnValue(undefined);
@@ -71,10 +75,103 @@ beforeEach(() => {
 
 describe('getLoginStatus', () => {
   beforeEach(() => {
+    installMemoryStorage();
     vi.clearAllMocks();
     mocks.needsRelogin.mockReturnValue(false);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  describe('proxy CLI credential boundary', () => {
+    const native = {
+      username: 'native@example.com',
+      tenantId: 'tenant-id',
+      subscriptionId: 'subscription-id',
+      environmentName: 'AzureCloud',
+    };
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      localStorage.clear();
+      mocks.getNativeAccount.mockReturnValue(native);
+      clearAzureCliCredentialOwner();
+    });
+
+    afterEach(() => {
+      localStorage.clear();
+    });
+
+    test('authorizes an existing matching CLI identity without creating credentials', async () => {
+      mocks.runCommandAsync.mockResolvedValue({
+        stdout: JSON.stringify({
+          id: native.subscriptionId,
+          tenantId: native.tenantId,
+          user: { name: native.username },
+          cloudName: native.environmentName,
+        }),
+        stderr: '',
+      });
+
+      await expect(authorizeExistingCliLogin()).resolves.toEqual({
+        success: true,
+        message: 'Existing Azure CLI sign-in authorized.',
+      });
+      expect(mocks.runCommandAsync).toHaveBeenCalledTimes(1);
+    });
+
+    test('clears only the still-matching app-owned CLI identity', async () => {
+      setAzureCliCredentialOwner('app', native);
+      mocks.runCommandAsync
+        .mockResolvedValueOnce({
+          stdout: JSON.stringify({
+            id: native.subscriptionId,
+            tenantId: native.tenantId,
+            user: { name: native.username },
+            cloudName: native.environmentName,
+          }),
+          stderr: '',
+        })
+        .mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      await expect(logoutAppOwnedCliCredentials()).resolves.toEqual({
+        success: true,
+        message: 'Application-owned Azure CLI credentials cleared.',
+      });
+      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', ['logout']);
+    });
+
+    test('preserves CLI credentials after an external identity change', async () => {
+      setAzureCliCredentialOwner('app', native);
+      mocks.runCommandAsync.mockResolvedValue({
+        stdout: JSON.stringify({
+          id: native.subscriptionId,
+          tenantId: native.tenantId,
+          user: { name: 'other@example.com' },
+          cloudName: native.environmentName,
+        }),
+        stderr: '',
+      });
+
+      await expect(logoutAppOwnedCliCredentials()).resolves.toEqual({
+        success: true,
+        message: 'Azure CLI identity changed externally; its credentials were preserved.',
+      });
+      expect(mocks.runCommandAsync).toHaveBeenCalledTimes(1);
+      expect(mocks.runCommandAsync).not.toHaveBeenCalledWith('az', ['logout']);
+    });
+
+    test('clears stale credentials that still belong to the app-owned login', async () => {
+      setAzureCliCredentialOwner('app', native);
+      mocks.runCommandAsync
+        .mockResolvedValueOnce({
+          stdout: '',
+          stderr: 'ERROR: The refresh token has expired. Please run az login.',
+        })
+        .mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      await expect(logoutAppOwnedCliCredentials()).resolves.toMatchObject({ success: true });
+      expect(mocks.runCommandAsync).toHaveBeenLastCalledWith('az', ['logout']);
+    });
   });
 
   afterEach(() => {
@@ -520,6 +617,12 @@ describe('initiateLogin', () => {
       expect(await initiateCliLogin()).toEqual({
         success: true,
         message: 'Azure CLI sign-in successful.',
+        cliCredentialIdentity: {
+          username: 'user@example.com',
+          tenantId: 'tenant',
+          subscriptionId: 'native',
+          environmentName: 'AzureUSGovernment',
+        },
       });
       expect(mocks.runCommandAsync).toHaveBeenNthCalledWith(1, 'az', ['login', '--output', 'json']);
       expect(mocks.runCommandAsync).toHaveBeenNthCalledWith(2, 'az', [

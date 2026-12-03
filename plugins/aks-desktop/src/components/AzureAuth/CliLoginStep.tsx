@@ -4,14 +4,21 @@
 import { useTranslation } from '@kinvolk/headlamp-plugin/lib';
 import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import React, { useEffect, useRef, useState } from 'react';
-import { initiateCliLogin } from '../../utils/azure/az-auth';
+import {
+  authorizeExistingCliLogin,
+  initiateCliLogin,
+  logoutAppOwnedCliCredentials,
+} from '../../utils/azure/az-auth';
 import {
   allowCliOperations,
   blockCliOperations,
   isAzCliInstalled,
+  runCommandAsync,
 } from '../../utils/azure/az-cli-core';
+import { setAzureCliCredentialOwner } from '../../utils/azure/azure-auth-policy';
 import {
   allowAzureCliFallback,
+  getNativeAccount,
   getNativeAuthGeneration,
   logoutNative,
 } from '../../utils/azure/native-auth';
@@ -29,9 +36,9 @@ export default function CliLoginStep({
   nativeAuthenticated = true,
 }: CliLoginStepProps) {
   const { t } = useTranslation();
-  const [state, setState] = useState<'checking' | 'ready' | 'pending' | 'failed' | 'unavailable'>(
-    'checking'
-  );
+  const [state, setState] = useState<
+    'checking' | 'ready' | 'existing' | 'pending' | 'failed' | 'unavailable'
+  >('checking');
   const [error, setError] = useState('');
   const mounted = useRef(false);
   const pending = useRef(false);
@@ -74,6 +81,9 @@ export default function CliLoginStep({
         }
       }
       const generation = getNativeAuthGeneration();
+      const cleanup = await logoutAppOwnedCliCredentials();
+      if (!cleanup.success) throw new Error(cleanup.message);
+      if (!mounted.current || continued.current) return;
       const result = await initiateCliLogin();
       if (!mounted.current || continued.current) return;
       if (generation !== getNativeAuthGeneration()) {
@@ -82,6 +92,14 @@ export default function CliLoginStep({
         return;
       }
       if (result.success) {
+        const identity = result.cliCredentialIdentity ?? getNativeAccount();
+        if (!identity || !setAzureCliCredentialOwner('app', identity)) {
+          await runCommandAsync('az', ['logout']);
+          blockCliOperations();
+          throw new Error(
+            'Azure CLI sign-in could not be tracked safely. Its application-created session was cleared; retry after application storage is available.'
+          );
+        }
         if (!nativeAuthenticated) allowAzureCliFallback();
         allowCliOperations();
         continueOnce();
@@ -98,13 +116,41 @@ export default function CliLoginStep({
     }
   };
 
+  const useExisting = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setState('pending');
+    setError('');
+    try {
+      const result = await authorizeExistingCliLogin();
+      if (!mounted.current || continued.current) return;
+      if (!result.success) {
+        setError(result.message);
+        setState('failed');
+        return;
+      }
+      setAzureCliCredentialOwner('external', getNativeAccount());
+      allowCliOperations();
+      continueOnce();
+    } catch (error) {
+      if (!mounted.current || continued.current) return;
+      setError(error instanceof Error ? error.message : 'Azure CLI authorization failed.');
+      setState('failed');
+    } finally {
+      pending.current = false;
+    }
+  };
+
   useEffect(() => {
     mounted.current = true;
     blockCliOperations();
-    isAzCliInstalled().then(installed => {
+    isAzCliInstalled().then(async installed => {
       if (!mounted.current || continued.current) return;
-      if (installed && nativeAuthenticated) setState('ready');
-      else if (installed) void signIn();
+      if (installed && nativeAuthenticated) {
+        const existing = await authorizeExistingCliLogin();
+        if (!mounted.current || continued.current) return;
+        setState(existing.success ? 'existing' : 'ready');
+      } else if (installed) void signIn();
       else if (nativeAuthenticated) continueWithoutCli();
       else setState('unavailable');
     });
@@ -145,11 +191,20 @@ export default function CliLoginStep({
           : t('Sign in with Azure CLI using your selected Azure CLI cloud.')}
       </Typography>
       {nativeAuthenticated && (
-        <Typography sx={{ mb: 2 }}>
-          {t(
-            'If Azure CLI uses a different cloud, select the same cloud in Azure CLI before retrying. AKS Desktop will not change your Azure CLI cloud.'
+        <>
+          <Typography sx={{ mb: 2 }}>
+            {t(
+              'If Azure CLI uses a different cloud, select the same cloud in Azure CLI before retrying. AKS Desktop will not change your Azure CLI cloud.'
+            )}
+          </Typography>
+          {state === 'existing' && (
+            <Typography sx={{ mb: 2 }}>
+              {t(
+                'An existing Azure CLI sign-in matches this application account. You can authorize reuse without changing your CLI credentials.'
+              )}
+            </Typography>
           )}
-        </Typography>
+        </>
       )}
       {state === 'pending' ? (
         <Box role="status">
@@ -172,8 +227,17 @@ export default function CliLoginStep({
         </Box>
       ) : (
         <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 2 }}>
+          {state === 'existing' && (
+            <Button variant="contained" onClick={useExisting}>
+              {t('Use existing Azure CLI sign-in')}
+            </Button>
+          )}
           <Button variant="contained" onClick={signIn}>
-            {state === 'failed' ? t('Retry Azure CLI sign-in') : t('Sign in to Azure CLI')}
+            {state === 'existing'
+              ? t('Create a new Azure CLI sign-in')
+              : state === 'failed'
+              ? t('Retry Azure CLI sign-in')
+              : t('Sign in to Azure CLI')}
           </Button>
           {nativeAuthenticated ? (
             <Button variant="outlined" onClick={continueWithoutCli}>

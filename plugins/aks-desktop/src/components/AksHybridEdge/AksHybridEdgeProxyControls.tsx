@@ -16,6 +16,7 @@ import {
   Typography,
 } from '@mui/material';
 import React from 'react';
+import { useHistory } from 'react-router-dom';
 import {
   azurePortalClusterUrl,
   checkClusterReachable,
@@ -155,6 +156,7 @@ export function AksHybridEdgeProxyStartDialog({
   setOpenConfirmDialog,
 }: AksHybridEdgeProxyStartDialogProps): React.ReactElement | null {
   const { t } = useTranslation();
+  const history = useHistory();
   const open = openConfirmDialog === START_DIALOG_ID;
   const settings = getClusterSettings(cluster?.name);
 
@@ -163,6 +165,7 @@ export function AksHybridEdgeProxyStartDialog({
   // Set when the failure is an unhealthy-cluster case, so we can offer a link to
   // inspect the cluster in the Azure portal (where the state can be remediated).
   const [showPortalLink, setShowPortalLink] = React.useState(false);
+  const [authRequired, setAuthRequired] = React.useState(false);
   const startedRef = React.useRef(false);
 
   const clusterName: string = cluster?.name;
@@ -179,11 +182,13 @@ export function AksHybridEdgeProxyStartDialog({
     setPhase('starting');
     setErrorMsg('');
     setShowPortalLink(false);
+    setAuthRequired(false);
 
     try {
       const start = await startProxy(target);
       if (!start.success) {
         setErrorMsg(start.error || t('Unknown error'));
+        setAuthRequired(start.authRequired === true);
         setPhase('error');
         return;
       }
@@ -222,6 +227,7 @@ export function AksHybridEdgeProxyStartDialog({
       startedRef.current = false;
       setPhase('starting');
       setErrorMsg('');
+      setAuthRequired(false);
     }
   }, [open, run]);
 
@@ -263,6 +269,19 @@ export function AksHybridEdgeProxyStartDialog({
         {phase === 'error' && (
           <>
             <Button onClick={close}>{t('Close')}</Button>
+            {authRequired && (
+              <Button
+                onClick={() =>
+                  history.push(
+                    `/azure/login?redirect=${encodeURIComponent(
+                      `${window.location.pathname}${window.location.search}`
+                    )}`
+                  )
+                }
+              >
+                {t('Sign in for proxy access')}
+              </Button>
+            )}
             {showPortalLink && subscriptionId && resourceGroup && (
               <Button
                 onClick={() =>

@@ -549,6 +549,15 @@ export default function RegisterAKSClusterDialog({
       const startResult = await startProxy(target);
 
       if (!startResult.success) {
+        if (startResult.authRequired) {
+          history.push(
+            `/azure/login?redirect=${encodeURIComponent(
+              `${window.location.pathname}${window.location.search}`
+            )}`
+          );
+          finishRegistration(isMountedRef.current, setLoading);
+          return false;
+        }
         setError(
           t('Failed to connect to the AKS Hybrid & Edge cluster: {{message}}', {
             message: startResult.error || t('Unknown error'),

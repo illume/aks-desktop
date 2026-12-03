@@ -6,12 +6,14 @@ import { getErrorMessage, withVerifiedCliCapabilityAccess } from './az-cli-core'
 import { getAzureCloudEndpoints } from './az-cloud';
 import { azRequest, AzureRequestError } from './az-http';
 import { getSubscriptionCredential } from './az-token';
-import { getStartClusterProxyCapability } from './clusterProxyCapability';
+import {
+  getStartClusterProxyCapability,
+  getStopClusterProxiesCapability,
+} from './clusterProxyCapability';
 
-// Proxy lifecycle is owned by the app (main) layer. There is no stop intent:
-// arcProxy is a machine-wide daemon shared by every connected cluster, and it
-// is torn down when the app quits. Headlamp injects this capability as a private
-// lexical argument only while executing the trusted AKS Desktop plugin bundle.
+// Proxy lifecycle is owned by the app (main) layer. Headlamp injects the start
+// and invalidation capabilities as private lexical arguments only while
+// executing the trusted AKS Desktop plugin bundle.
 
 /** Identifies an AKS Hybrid & Edge (Arc-connected) cluster the proxy can target. */
 export interface ProxyTarget {
@@ -28,6 +30,8 @@ export interface StartProxyResult {
   success: boolean;
   /** Error detail when `success` is false. */
   error?: string;
+  /** Whether an explicit proxy-specific Azure CLI sign-in is needed. */
+  authRequired?: boolean;
 }
 
 /** How long a single reachability probe may take. */
@@ -77,14 +81,63 @@ export async function startProxy(target: ProxyTarget): Promise<StartProxyResult>
     if (!start.verified) {
       return {
         success: false,
+        authRequired: true,
         error:
-          'Azure CLI must be signed in with the same account, tenant, cloud, and subscription before starting the proxy.',
+          'Azure CLI proxy access requires an explicit sign-in with the same account, tenant, cloud, and subscription.',
       };
     }
     return start.value;
   } catch (error) {
     return { success: false, error: getErrorMessage(error) };
   }
+}
+
+/** Stops every cluster proxy process owned by the desktop main process. */
+export async function stopAllProxies(): Promise<StartProxyResult> {
+  const stopCapability = getStopClusterProxiesCapability();
+  if (!stopCapability) {
+    return { success: false, error: 'Desktop proxy lifecycle capability is not available.' };
+  }
+  try {
+    return await stopCapability();
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+/**
+ * Invalidates managed proxies when the Azure account can no longer be assumed
+ * to match the identity that started them.
+ *
+ * @returns A cleanup function that removes the lifecycle listeners.
+ */
+export function registerProxyLifecycleInvalidation(): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const invalidate = (event: Event) => {
+    void stopAllProxies().then(result => {
+      if (!result.success) {
+        console.error('Could not invalidate Azure cluster proxies:', result.error);
+      }
+    });
+    if (event.type === 'azure-account-change') {
+      void import('./az-auth')
+        .then(({ logoutAppOwnedCliCredentials }) => logoutAppOwnedCliCredentials())
+        .then(result => {
+          if (!result.success) {
+            console.error('Could not clear app-owned Azure CLI credentials:', result.message);
+          }
+        })
+        .catch(error =>
+          console.error('Could not validate app-owned Azure CLI credentials:', error)
+        );
+    }
+  };
+  window.addEventListener('azure-auth-update', invalidate);
+  window.addEventListener('azure-account-change', invalidate);
+  return () => {
+    window.removeEventListener('azure-auth-update', invalidate);
+    window.removeEventListener('azure-account-change', invalidate);
+  };
 }
 
 /**

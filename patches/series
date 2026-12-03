@@ -12,3 +12,4 @@
 8355 source 8355-headlamp-aks-desktop-azure-oauth.patch
 8518 source 8518-headlamp-upstream-kubeconfig-null-contexts.patch
 8519 source 8519-headlamp-upstream-cluster-delete-handler.patch
+9037 source 9037-headlamp-aks-desktop-proxy-auth.patch

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const mockPush = vi.hoisted(() => vi.fn());
 const mockUseAzureAuth = vi.hoisted(() => vi.fn());
 const mockRunCommandAsync = vi.hoisted(() => vi.fn());
+const mockStopAllProxies = vi.hoisted(() => vi.fn().mockResolvedValue({ success: true }));
 const nativeAuthMocks = vi.hoisted(() => ({
   hasNativeSession: vi.fn(),
   logoutNative: vi.fn(),
@@ -33,6 +34,9 @@ vi.mock('react-router-dom', () => ({
 vi.mock('../../../hooks/useAzureAuth', () => ({
   useAzureAuth: mockUseAzureAuth,
 }));
+vi.mock('../../../utils/azure/aksHybridEdgeProxy', () => ({
+  stopAllProxies: mockStopAllProxies,
+}));
 
 // Covers the dynamic import inside handleLogout.
 vi.mock('../../../utils/azure/az-cli-core', async () => {
@@ -44,6 +48,24 @@ vi.mock('../../../utils/azure/az-cli-core', async () => {
     runCommandAsync: mockRunCommandAsync,
     isAzError: (stderr: string) => stderr.includes('ERROR:'),
     isCliNotFoundError: (stderr: string) => stderr.includes('az: command not found'),
+  };
+});
+vi.mock('../../../utils/azure/az-auth', async () => {
+  if (azureCliImportControl.deferImport) {
+    await azureCliImportControl.importPromise;
+  }
+  return {
+    logoutAppOwnedCliCredentials: async () => {
+      const result = await mockRunCommandAsync('az', ['logout']);
+      const stderr = result.stderr?.trim() ?? '';
+      const unavailable =
+        stderr.includes('az: command not found') || /there are no active accounts/i.test(stderr);
+      const failed =
+        stderr &&
+        !unavailable &&
+        !stderr.split('\n').every(line => line.trim().startsWith('WARNING:'));
+      return failed ? { success: false, message: stderr } : { success: true, message: 'done' };
+    },
   };
 });
 vi.mock('../../../utils/azure/native-auth', () => nativeAuthMocks);
@@ -102,6 +124,7 @@ describe('useAzureProfilePage', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mockUseAzureAuth.mockReturnValue(AUTH_LOGGED_IN);
     nativeAuthMocks.hasNativeSession.mockReturnValue(false);
+    mockStopAllProxies.mockResolvedValue({ success: true });
   });
 
   afterEach(() => {
@@ -168,7 +191,7 @@ describe('useAzureProfilePage', () => {
       await Promise.resolve();
     });
 
-    expect(mockRunCommandAsync).toHaveBeenCalledWith('az', ['logout']);
+    await vi.waitFor(() => expect(mockRunCommandAsync).toHaveBeenCalledWith('az', ['logout']));
 
     await act(async () => {
       commandDeferred.resolve({ stderr: '' });
@@ -265,6 +288,21 @@ describe('useAzureProfilePage', () => {
     expect(dispatchSpy).not.toHaveBeenCalled();
   });
 
+  test('does not sign out while a managed proxy cannot be stopped', async () => {
+    mockStopAllProxies.mockResolvedValue({
+      success: false,
+      error: 'proxy termination failed',
+    });
+    const { result } = renderHook(() => useAzureProfilePage());
+
+    await act(() => result.current.handleLogout());
+
+    expect(nativeAuthMocks.logoutNative).not.toHaveBeenCalled();
+    expect(mockRunCommandAsync).not.toHaveBeenCalled();
+    expect(result.current.logoutError).toContain('proxy termination failed');
+    expect(telemetryMocks.trackAksFeature).toHaveBeenCalledWith('aksd.auth-logout', 'failed');
+  });
+
   test.each([
     'az: command not found',
     'ERROR: There are no active accounts.',
@@ -278,7 +316,7 @@ describe('useAzureProfilePage', () => {
 
     expect(nativeAuthMocks.logoutNative).toHaveBeenCalledOnce();
     expect(mockRunCommandAsync).toHaveBeenCalledWith('az', ['logout']);
-    expect(result.current.logoutNotice).toContain('not available');
+    expect(result.current.logoutNotice).toContain('Proxy sessions were stopped');
     expect(result.current.logoutError).toBe('');
     expect(result.current.loggingOut).toBe(true);
     expect(telemetryMocks.trackAksFeature).toHaveBeenCalledWith('aksd.auth-logout', 'succeeded');
@@ -337,7 +375,6 @@ describe('useAzureProfilePage', () => {
       expect(mockRunCommandAsync).toHaveBeenCalledWith('az', ['logout']);
       expect(result.current.logoutError).toContain('could not be saved');
       expect(result.current.logoutError).toContain('may be reused after the app reloads');
-      if (stderr) expect(result.current.logoutError).toContain('Azure CLI was not available');
       expect(result.current.logoutNotice).toBe('');
       expect(result.current.loggingOut).toBe(false);
       expect(telemetryMocks.trackAksFeature).toHaveBeenCalledWith('aksd.auth-logout', 'failed');

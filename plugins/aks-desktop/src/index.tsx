@@ -55,6 +55,7 @@ import { registerUpgradeInsights } from './components/UpgradeInsights/navigation
 import { setConsentPredicate, setTelemetryEnabled } from './telemetry';
 import { registerReduxCallback } from './telemetry/setup';
 import type { ProjectDefinition } from './types/project';
+import { registerProxyLifecycleInvalidation } from './utils/azure/aksHybridEdgeProxy';
 import { getLoginStatus } from './utils/azure/az-auth';
 import { AZURE_ACCOUNT_POLL_INTERVAL_MS } from './utils/constants/timing';
 import {
@@ -89,6 +90,7 @@ function ConfigurePipelineHeaderAction(
 
 // add azure related components only if running as app
 if (Headlamp.isRunningAsApp()) {
+  registerProxyLifecycleInvalidation();
   registerUpgradeInsights();
   setTelemetryEnabled(isTelemetryEnabled());
 
