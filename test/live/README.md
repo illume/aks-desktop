@@ -12,6 +12,26 @@ do not point the live run at another subscription or switch to another cloud.
 
 ## Read-only managed cluster discovery
 
+### Unattended authentication checks
+
+```sh
+npm run test:live:azure-auth
+```
+
+This separate, read-only command uses an existing public-cloud Azure CLI session
+in the current subscription. It never prompts, launches a browser, logs in/out,
+switches accounts/clouds, or provisions resources. Missing or expired credentials
+fail explicitly; renew them outside the runner when tenant policy requires it.
+There is no need to approve a new device code for each run.
+
+Coverage includes a real native OAuth device challenge/pending/cancellation,
+CLI-authenticated ARM/token-cache checks, cluster discovery/identity lookup, and
+the profile-page hook using the cached account. It does not complete native login
+or validate native refresh, MFA/consent, Graph access, or a packaged desktop UI.
+See [authentication coverage and limitations](../../docs/azure-authentication.md#unattended-live-checks).
+
+### Existing cluster-discovery suite
+
 ```sh
 AZ_LIVE_TESTS=1 npm --prefix plugins/aks-desktop run test:unit -- az-clusters.live.test.ts
 ```
@@ -152,6 +172,22 @@ without deliberately damaging or reconfiguring a real cluster.
 The shared AKS fixture gives the initial PUT and subsequent polling the remaining
 20-minute provisioning budget, rather than a separate 60-second transport cap.
 Timing regressions cover a two-minute initial PUT and exact remaining poll time.
+
+Run the addon provisioning suite with two temporary AKS clusters:
+
+```sh
+AZ_LIVE_TESTS=1 npm --prefix plugins/aks-desktop run test:unit -- az-prometheus-provisioning.live.test.ts --reporter=verbose --disableConsoleIntercept
+```
+
+The suite enables KEDA and VPA separately, then KEDA, VPA and Prometheus together
+on a second cluster. It checks that cluster settings stay unchanged, repeat calls
+send no PUTs, and Azure rejects an outdated ETag without overwriting newer settings.
+These clusters incur compute charges. The test deletes their resource and node
+groups, but retains default Azure Monitor workspaces and their groups even if
+the run creates them, because other clusters may share them. Do not delete those
+shared resources without checking their other consumers.
+See the [plugin's live addon instructions](../../plugins/aks-desktop/README.md#live-addon-tests)
+for permissions, quota and VM-size requirements.
 
 Run the role-assignment suite with an isolated group and identity:
 
