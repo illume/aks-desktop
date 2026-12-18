@@ -238,3 +238,13 @@ if (typeof window !== 'undefined') {
 export function getAzToken(scope = ARM_SCOPE, options?: GetTokenOptions): Promise<AccessToken> {
   return azCliCredential.getToken(scope, options);
 }
+
+/**
+ * Exposes Azure token acquisition to other Headlamp plugins in the desktop app.
+ * Callers can use the returned access token for authenticated Azure REST requests.
+ */
+export function exposeAzureAuthToPlugins(): void {
+  if (typeof window === 'undefined') return;
+  (window as any).__getAzureToken = getAzToken;
+  (window as any).__azureAuth = getAzToken;
+}

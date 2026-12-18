@@ -8,5 +8,13 @@ declare module 'child_process' {
 declare global {
   interface Window {
     fetch: typeof fetch;
+    __getAzureToken?: (
+      scope?: string,
+      options?: import('@azure/identity').GetTokenOptions
+    ) => Promise<import('@azure/identity').AccessToken>;
+    __azureAuth?: (
+      scope?: string,
+      options?: import('@azure/identity').GetTokenOptions
+    ) => Promise<import('@azure/identity').AccessToken>;
   }
 }
