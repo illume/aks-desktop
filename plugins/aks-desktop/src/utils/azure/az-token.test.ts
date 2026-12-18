@@ -14,6 +14,7 @@ import {
   azCliCredential,
   AzTokenError,
   createAzCliCredential,
+  exposeAzureAuthToPlugins,
   getAzToken,
   getSubscriptionCredential,
 } from './az-token';
@@ -35,6 +36,16 @@ function cliToken(token: string, expiresInSeconds = 3600, tenant = 't') {
 beforeEach(() => {
   mocks.execCommand.mockReset();
   azCliCredential.clearCache();
+});
+
+describe('plugin authentication bridge', () => {
+  test('exposes the existing Azure token function to plugins', () => {
+    exposeAzureAuthToPlugins();
+
+    const pluginWindow = window as any;
+    expect(pluginWindow.__getAzureToken).toBe(getAzToken);
+    expect(pluginWindow.__azureAuth).toBe(getAzToken);
+  });
 });
 
 describe('subscription credentials', () => {
