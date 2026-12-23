@@ -82,7 +82,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({ formData, subscriptions,
 
         {/* Networking and Compute Quota Side by Side */}
         <Grid item xs={12} md={6}>
-          <Card variant="outlined" sx={{ p: 2, mb: 2, height: '200px' }}>
+          <Card variant="outlined" sx={{ p: 2, mb: 2, minHeight: 200 }}>
             <Typography variant="h6" component="h3" gutterBottom sx={sectionTitleSx}>
               {/* aria-hidden: decorative section icon — see comment on "Project Basics" above.
                   MDN: https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-hidden */}
@@ -111,7 +111,7 @@ export const ReviewStep: React.FC<ReviewStepProps> = ({ formData, subscriptions,
         </Grid>
 
         <Grid item xs={12} md={6}>
-          <Card variant="outlined" sx={{ p: 2, mb: 2, height: '200px' }}>
+          <Card variant="outlined" sx={{ p: 2, mb: 2, minHeight: 200 }}>
             <Typography variant="h6" component="h3" gutterBottom sx={sectionTitleSx}>
               {/* aria-hidden: decorative section icon — see comment on "Project Basics" above.
                   MDN: https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-hidden */}

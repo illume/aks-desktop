@@ -91,7 +91,7 @@ export default function DeployWizardPure({
   const { t } = useTranslation();
 
   return (
-    <Container maxWidth="lg" sx={{ py: 3 }}>
+    <Container maxWidth="lg" sx={{ py: 3, px: { xs: 1, sm: 2 } }}>
       <Typography
         id="deploy-wizard-dialog-title"
         variant="h4"
@@ -114,7 +114,7 @@ export default function DeployWizardPure({
               height: '55vh',
               overflowY: 'auto',
               overflowX: 'hidden',
-              px: 3,
+              px: { xs: 2, sm: 3 },
               pt: 3,
             }}
           >
@@ -125,7 +125,7 @@ export default function DeployWizardPure({
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              px: 3,
+              px: { xs: 2, sm: 3 },
               py: 3,
               borderTop: '1px solid',
               borderColor: 'divider',
