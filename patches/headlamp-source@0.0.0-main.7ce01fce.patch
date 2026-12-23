@@ -50,7 +50,7 @@ index fa00908c390aaba0604a60a96a8bdbaab5f96f14..9c9fb000fa84028a71a2919ee8f6071b
    ],
    "legalDocuments": [
 diff --git a/source/app/app-build-manifest.schema.json b/source/app/app-build-manifest.schema.json
-index f2e956d753b17ede4a33b7328f382460214e45c5..3bdf23df999324142be120dc9d71c606db7a2c1e 100644
+index f2e956d753b17ede4a33b7328f382460214e45c5..b9be887063617f52c1531397e8ad458a4813ac16 100644
 --- a/source/app/app-build-manifest.schema.json
 +++ b/source/app/app-build-manifest.schema.json
 @@ -26,6 +26,21 @@
@@ -106,7 +106,7 @@ index f2e956d753b17ede4a33b7328f382460214e45c5..3bdf23df999324142be120dc9d71c606
          "companyName": {
            "type": "string",
            "description": "Company attribution used for Windows and macOS metadata and the Linux vendor field."
-@@ -243,6 +282,10 @@
+@@ -243,6 +282,15 @@
            "maxItems": 16,
            "uniqueItems": true,
            "items": { "$ref": "#/definitions/clusterRegistrationProvider" }
@@ -114,16 +114,22 @@ index f2e956d753b17ede4a33b7328f382460214e45c5..3bdf23df999324142be120dc9d71c606
 +        "githubOAuth": {
 +          "type": "boolean",
 +          "description": "Grants these exact plugin identities the product's top-level githubOAuth client through their private command capability. Not allowed for user-installed plugins."
++        },
++        "azureToken": {
++          "type": "string",
++          "enum": ["provider", "consumer"],
++          "description": "Grants this exact plugin identity the private Azure token setter (provider) or getter (consumer). Not allowed for user-installed plugins."
          }
        },
        "required": ["environment", "pluginLocation", "plugins"],
-@@ -283,7 +326,8 @@
+@@ -283,7 +331,9 @@
            },
            "then": {
              "properties": {
 -              "clusterRegistrationProviders": { "maxItems": 0 }
 +              "clusterRegistrationProviders": { "maxItems": 0 },
-+              "githubOAuth": { "const": false }
++              "githubOAuth": { "const": false },
++              "azureToken": false
              }
            }
          }
@@ -902,7 +908,7 @@ index 874134a8384a772eacc5046065f939179160d83d..bb30d0b401236ac30a8bf69166524e3d
 +  }
 +});
 diff --git a/source/app/electron/build-manifest.test.ts b/source/app/electron/build-manifest.test.ts
-index 0facf07617cff7a83d5a0ba9817d408099f5056a..59529c6005ac23830d3fbcf721540c4333b31e7f 100644
+index 0facf07617cff7a83d5a0ba9817d408099f5056a..ddae1131ed87e3a1cfb9c49ef982dd577074017b 100644
 --- a/source/app/electron/build-manifest.test.ts
 +++ b/source/app/electron/build-manifest.test.ts
 @@ -621,6 +621,7 @@ describe('product metadata', () => {
@@ -998,7 +1004,7 @@ index 0facf07617cff7a83d5a0ba9817d408099f5056a..59529c6005ac23830d3fbcf721540c43
  
    it('declares product company metadata in the build manifest schema', () => {
      const schema = JSON.parse(
-@@ -950,6 +1014,81 @@ describe('packaged resource verification', () => {
+@@ -950,6 +1014,125 @@ describe('packaged resource verification', () => {
  });
  
  describe('build manifest selection', () => {
@@ -1077,10 +1083,54 @@ index 0facf07617cff7a83d5a0ba9817d408099f5056a..59529c6005ac23830d3fbcf721540c43
 +    );
 +  });
 +
++  it('loads private Azure token bridge roles for exact plugin identities', () => {
++    const schema = JSON.parse(
++      fs.readFileSync(path.join(appPath, 'app-build-manifest.schema.json'), 'utf8')
++    );
++    const validate = addFormats(new Ajv()).compile(schema);
++    const policy = (pluginLocation: string, azureToken?: unknown) => ({
++      runCommands: [
++        {
++          environment: 'production',
++          pluginLocation,
++          plugins: [{ bundleName: 'example-plugin', packageName: '@example/plugin' }],
++          commands: [],
++          ...(azureToken !== undefined && { azureToken }),
++        },
++      ],
++    });
++
++    for (const azureToken of ['provider', 'consumer'] as const) {
++      expect(validate(policy('shipped', azureToken))).toBe(true);
++      expect(
++        productPluginCommandPolicies(
++          validateBuildManifest(policy('shipped', azureToken)),
++          'production'
++        )
++      ).toEqual([expect.objectContaining({ azureToken })]);
++    }
++    expect(validate(policy('shipped', 'reader'))).toBe(false);
++    expect(() => validateBuildManifest(policy('shipped', 'reader'))).toThrow(
++      'runCommands[0].azureToken'
++    );
++    const userPolicy = {
++      runCommands: [
++        {
++          ...policy('user', 'consumer').runCommands[0],
++          environment: 'development',
++        },
++      ],
++    };
++    expect(validate(userPolicy)).toBe(false);
++    expect(() => validateBuildManifest(userPolicy)).toThrow(
++      'cannot grant Azure tokens to user plugins'
++    );
++  });
++
    it('loads with the native TypeScript type-stripping runtime', () => {
      const moduleUrl = pathToFileURL(path.join(appPath, 'scripts/build-manifest.ts')).href;
  
-@@ -1062,6 +1201,39 @@ describe('build manifest selection', () => {
+@@ -1062,6 +1245,39 @@ describe('build manifest selection', () => {
      );
    });
  
@@ -5383,7 +5433,7 @@ index 0000000000000000000000000000000000000000..92df52f4560c6dcb4bc05b490539c08b
 +  };
 +}
 diff --git a/source/app/electron/runCmd.test.ts b/source/app/electron/runCmd.test.ts
-index a4f88fb02eab7eef838ac91f5729daa124e64579..4d0206ba244c791014f4697199c47763a63b1915 100644
+index a4f88fb02eab7eef838ac91f5729daa124e64579..dfc15de04c88259f7b38917c2a9002306112bd79 100644
 --- a/source/app/electron/runCmd.test.ts
 +++ b/source/app/electron/runCmd.test.ts
 @@ -89,6 +89,7 @@ vi.mock('./main', () => ({
@@ -5608,7 +5658,7 @@ index a4f88fb02eab7eef838ac91f5729daa124e64579..4d0206ba244c791014f4697199c47763
      expect(ipcMain.handle).toHaveBeenCalledWith(
        'register-plugin-command-capabilities',
        expect.any(Function)
-@@ -2633,6 +2722,223 @@ describe('setupRunCmdHandlers', () => {
+@@ -2633,6 +2722,225 @@ describe('setupRunCmdHandlers', () => {
    });
  });
  
@@ -5737,6 +5787,7 @@ index a4f88fb02eab7eef838ac91f5729daa124e64579..4d0206ba244c791014f4697199c47763
 +          source: 'shipped',
 +          grants,
 +          githubOAuth: true,
++          azureToken: 'provider',
 +        },
 +        {
 +          bundleName: 'other-plugin',
@@ -5770,6 +5821,7 @@ index a4f88fb02eab7eef838ac91f5729daa124e64579..4d0206ba244c791014f4697199c47763
 +
 +    expect(capabilities).toHaveLength(2);
 +    expect(capabilities[0]).toMatchObject({ bundleName: 'oauth-plugin', githubOAuth: true });
++    expect(capabilities[0]).toMatchObject({ azureToken: 'provider' });
 +    expect(capabilities[1]).not.toHaveProperty('githubOAuth');
 +  });
 +
@@ -5833,7 +5885,7 @@ index a4f88fb02eab7eef838ac91f5729daa124e64579..4d0206ba244c791014f4697199c47763
    const fakeMainWindow = { id: 1 } as any;
    const permissionSecrets = { 'runCmd-gh': 99 };
 diff --git a/source/app/electron/runCmd.ts b/source/app/electron/runCmd.ts
-index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819abf3db3ab1 100644
+index 5f960e2e2e957eff454e3b2a1203f743da397c00..b6c04f2c6fccd07bfdeb96f31bb7730fca8ce96a 100644
 --- a/source/app/electron/runCmd.ts
 +++ b/source/app/electron/runCmd.ts
 @@ -33,6 +33,7 @@ import {
@@ -5844,25 +5896,29 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
  import { isRunCommandAllowed, RunCommandGrant } from './runCommandPolicy';
  import { isTrustedDocumentUrl } from './secureStorage';
  import { loadSettings, saveSettings, SETTINGS_PATH } from './settings';
-@@ -98,6 +99,8 @@ export interface ProductPluginCommandPolicy {
+@@ -98,6 +99,10 @@ export interface ProductPluginCommandPolicy {
      /** Verified external-tool IDs consumed by this provider. */
      tools: Record<string, string>;
    }>;
 +  /** Whether this exact plugin identity may use the product's GitHub OAuth client. */
 +  githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
  }
  
  // Keep these IPC contract interfaces in sync with frontend/src/plugin/commandCapabilities.ts.
-@@ -165,6 +168,8 @@ export interface PluginCommandCapability {
+@@ -165,6 +170,10 @@ export interface PluginCommandCapability {
    capability: string;
    /** Provider IDs this exact plugin identity may invoke. */
    clusterRegistrationProviders: string[];
 +  /** Present and true only when this plugin identity may use GitHub OAuth. */
 +  githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
  }
  
  /** Command capability state retained only by Electron's main process. */
-@@ -176,7 +181,7 @@ export interface RegisteredPluginCommandCapability extends ProductPluginCommandP
+@@ -176,7 +185,7 @@ export interface RegisteredPluginCommandCapability extends ProductPluginCommandP
  type PluginRoots = Record<ProductPluginCommandPolicy['source'], string>;
  
  type RunCmdIpcListeners = {
@@ -5871,7 +5927,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
    revokeCapabilities: () => void;
    runCommand: (event: IpcMainEvent, eventData: CommandDataPartial) => Promise<void>;
  };
-@@ -380,6 +385,63 @@ export async function verifyPluginCommandPolicies(
+@@ -380,6 +389,63 @@ export async function verifyPluginCommandPolicies(
    return verifiedPolicies;
  }
  
@@ -5935,7 +5991,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
  /** Returns only values changed by shell initialization. */
  export function environmentOverrides(
    environment: NodeJS.ProcessEnv,
-@@ -524,14 +586,20 @@ export function systemCommandEnvironment(
+@@ -524,14 +590,20 @@ export function systemCommandEnvironment(
    environment: NodeJS.ProcessEnv,
    pluginRoots: PluginRoots = defaultPluginRoots()
  ): NodeJS.ProcessEnv {
@@ -5961,7 +6017,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
        .split(path.delimiter)
        .filter(
          directory =>
-@@ -630,12 +698,10 @@ const COMMANDS_WITH_CONSENT = {
+@@ -630,12 +702,10 @@ const COMMANDS_WITH_CONSENT = {
      'scriptjs minikube/manage-minikube.js',
    ],
    headlamp_ai_assistant: ['gh auth', 'az account', 'az cognitiveservices'],
@@ -5974,7 +6030,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
  const LEGACY_CONSENT_PLUGIN_COMMANDS = new Map<string, ReadonlySet<string>>([
    ['development\0@headlamp-k8s/minikube\0minikube', LEGACY_MINIKUBE_COMMANDS],
    ['development\0@headlamp-k8s/minikube\0headlamp_minikube', LEGACY_MINIKUBE_COMMANDS],
-@@ -658,7 +724,6 @@ const LEGACY_CONSENT_PLUGIN_COMMANDS = new Map<string, ReadonlySet<string>>([
+@@ -658,7 +728,6 @@ const LEGACY_CONSENT_PLUGIN_COMMANDS = new Map<string, ReadonlySet<string>>([
      'development\0@headlamp-k8s/ai-assistantprerelease\0headlamp_ai_assistantprerelease',
      LEGACY_AI_ASSISTANT_COMMANDS,
    ],
@@ -5982,7 +6038,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
  ]);
  
  /**
-@@ -697,10 +762,6 @@ export function addRunCmdConsent(pluginInfo: { name: string }): void {
+@@ -697,10 +766,6 @@ export function addRunCmdConsent(pluginInfo: { name: string }): void {
      commands = COMMANDS_WITH_CONSENT.headlamp_ai_assistant;
    }
  
@@ -5993,15 +6049,16 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
    for (const command of commands) {
      if (!settings.confirmedCommands[command]) {
        settings.confirmedCommands[command] = true;
-@@ -856,6 +917,7 @@ export function createProductCommandCapabilities(
+@@ -856,6 +921,8 @@ export function createProductCommandCapabilities(
        clusterRegistrationProviders: (policy.clusterRegistrationProviders ?? []).map(
          provider => provider.id
        ),
 +      ...(policy.githubOAuth === true && { githubOAuth: true }),
++      ...(policy.azureToken !== undefined && { azureToken: policy.azureToken }),
      });
      capabilityRegistry.set(capability, { ...policy, webContentsId });
    }
-@@ -1036,7 +1098,12 @@ export async function handleRunCommand(
+@@ -1036,7 +1103,12 @@ export async function handleRunCommand(
      const { getShellEnvironment } = await import('./main');
      shellEnvironment = await getShellEnvironment();
    } catch (error) {
@@ -6015,7 +6072,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
    }
  
    // Get the command and args to run. With the correct paths for "scriptjs" commands.
-@@ -1178,7 +1245,7 @@ export async function handleRunCommand(
+@@ -1178,7 +1250,7 @@ export async function handleRunCommand(
        ...commandData.options,
        shell: false,
        env: {
@@ -6024,7 +6081,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
            ? systemCommandEnvironment(shellEnvironment, pluginRoots)
            : shellEnvironment),
          ...(commandData.command === 'scriptjs' ? { HEADLAMP_RUN_SCRIPT: 'true' } : {}),
-@@ -1274,6 +1341,18 @@ export interface PrivatePluginCapabilities {
+@@ -1274,6 +1346,18 @@ export interface PrivatePluginCapabilities {
      providerId: string,
      capability: string
    ): NonNullable<ProductPluginCommandPolicy['clusterRegistrationProviders']>[number] | undefined;
@@ -6043,7 +6100,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
  }
  
  /**
-@@ -1316,36 +1395,41 @@ export function setupRunCmdHandlers(
+@@ -1316,36 +1400,41 @@ export function setupRunCmdHandlers(
  
    let capabilityRegistrationAllowed = trustedStartUrl === undefined;
    let capabilityRegistry = new Map<string, RegisteredPluginCommandCapability>();
@@ -6096,7 +6153,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
        return [];
      }
      capabilityRegistrationAllowed = false;
-@@ -1372,6 +1456,7 @@ export function setupRunCmdHandlers(
+@@ -1372,6 +1461,7 @@ export function setupRunCmdHandlers(
      (_event, url, _httpResponseCode, _httpStatusText, isMainFrame) => {
        if (isMainFrame) {
          pluginPermissionSecretsSent = false;
@@ -6104,7 +6161,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
          capabilityRegistrationAllowed =
            trustedStartUrl === undefined || isTrustedDocumentUrl(url, trustedStartUrl);
          capabilityRegistry.clear();
-@@ -1388,13 +1473,25 @@ export function setupRunCmdHandlers(
+@@ -1388,13 +1478,25 @@ export function setupRunCmdHandlers(
        event,
        eventData,
        mainWindow,
@@ -6131,7 +6188,7 @@ index 5f960e2e2e957eff454e3b2a1203f743da397c00..c2a5cea60ee419e5291e5b01857819ab
    return {
      authorizeClusterRegistration(event, providerId, capability) {
        const registered = capabilityRegistry.get(capability);
-@@ -1410,6 +1507,30 @@ export function setupRunCmdHandlers(
+@@ -1410,6 +1512,30 @@ export function setupRunCmdHandlers(
        }
        return registered.clusterRegistrationProviders?.find(provider => provider.id === providerId);
      },
@@ -6538,7 +6595,7 @@ index 7a6ce832755838335ed56c52dcad7909cfae047b..52a524da572e1c340768114adc3b850f
        return { success: true };
      } catch {
 diff --git a/source/app/scripts/build-manifest.ts b/source/app/scripts/build-manifest.ts
-index bd9265880250829f5fd7d556b33fa16b9827c4a2..a8c3ac66d4574dd51237b9b80c2f9634c34bfb59 100644
+index bd9265880250829f5fd7d556b33fa16b9827c4a2..3fc723de9642fd5d1154997fa758ad1b27435e0b 100644
 --- a/source/app/scripts/build-manifest.ts
 +++ b/source/app/scripts/build-manifest.ts
 @@ -29,9 +29,14 @@ type ManifestEnvironment = {
@@ -6556,25 +6613,29 @@ index bd9265880250829f5fd7d556b33fa16b9827c4a2..a8c3ac66d4574dd51237b9b80c2f9634
    /** Reusable command grant arrays referenced by command policies. */
    commandSets?: Record<string, RunCommandGrant[]>;
  
-@@ -128,6 +133,8 @@ export interface ProductPluginRunCommands {
+@@ -128,6 +133,10 @@ export interface ProductPluginRunCommands {
    commandSets?: string[];
    /** Native cluster registration providers granted to these exact plugin identities. */
    clusterRegistrationProviders?: ProductClusterRegistrationProvider[];
 +  /** Grants these exact plugin identities the product's GitHub OAuth client. */
 +  githubOAuth?: boolean;
++  /** Grants provider or consumer access to the private Azure token function bridge. */
++  azureToken?: 'provider' | 'consumer';
  }
  
  /** Validated command policy for one plugin identity and inventory. */
-@@ -155,6 +162,8 @@ export interface ProductPluginCommandPolicy {
+@@ -155,6 +164,10 @@ export interface ProductPluginCommandPolicy {
    grants: RunCommandGrant[];
    /** Native cluster registration providers granted to this verified plugin identity. */
    clusterRegistrationProviders: ProductClusterRegistrationProvider[];
 +  /** Present and true when this verified plugin identity may use GitHub OAuth. */
 +  githubOAuth?: boolean;
++  /** Private Azure token bridge role for this verified plugin identity. */
++  azureToken?: 'provider' | 'consumer';
  }
  
  const COMMAND_POLICY_DOCS_FILE = 'docs/development/plugins/command-capabilities.md';
-@@ -378,6 +387,22 @@ export function validateBuildManifest(value: unknown): BuildManifest {
+@@ -378,6 +391,22 @@ export function validateBuildManifest(value: unknown): BuildManifest {
    }
  
    const manifest = value as BuildManifest;
@@ -6597,7 +6658,7 @@ index bd9265880250829f5fd7d556b33fa16b9827c4a2..a8c3ac66d4574dd51237b9b80c2f9634
    const externalTools = manifest['external-tools'];
    if (externalTools !== undefined) {
      if (
-@@ -422,6 +447,19 @@ export function validateBuildManifest(value: unknown): BuildManifest {
+@@ -422,6 +451,19 @@ export function validateBuildManifest(value: unknown): BuildManifest {
        throw new Error('Invalid build manifest external-tools');
      }
    }
@@ -6617,15 +6678,16 @@ index bd9265880250829f5fd7d556b33fa16b9827c4a2..a8c3ac66d4574dd51237b9b80c2f9634
    const proxyUrls = manifest['proxy-urls'];
    if (proxyUrls !== undefined) {
      if (!Array.isArray(proxyUrls) || proxyUrls.some(pattern => typeof pattern !== 'string')) {
-@@ -553,6 +591,7 @@ export function productPluginCommandPolicies(
+@@ -553,6 +595,8 @@ export function productPluginCommandPolicies(
              'commands',
              'commandSets',
              'clusterRegistrationProviders',
 +            'githubOAuth',
++            'azureToken',
            ].includes(key)
        )
      ) {
-@@ -676,6 +715,14 @@ export function productPluginCommandPolicies(
+@@ -676,6 +720,26 @@ export function productPluginCommandPolicies(
          `Build manifest runCommands[${index}] cannot grant cluster registration to user plugins`
        );
      }
@@ -6637,14 +6699,27 @@ index bd9265880250829f5fd7d556b33fa16b9827c4a2..a8c3ac66d4574dd51237b9b80c2f9634
 +        `Build manifest runCommands[${index}] cannot grant GitHub OAuth to user plugins`
 +      );
 +    }
++    if (
++      policy.azureToken !== undefined &&
++      policy.azureToken !== 'provider' &&
++      policy.azureToken !== 'consumer'
++    ) {
++      throw new Error(`Invalid build manifest runCommands[${index}].azureToken`);
++    }
++    if (policy.pluginLocation === 'user' && policy.azureToken !== undefined) {
++      throw new Error(
++        `Build manifest runCommands[${index}] cannot grant Azure tokens to user plugins`
++      );
++    }
      for (const tool of pluginExecutables) {
        if (!parsedGrants.some(grant => grant.tool === tool)) {
          throw new Error(`Unused build manifest runCommands[${index}] plugin executable ${tool}`);
-@@ -770,6 +817,7 @@ export function productPluginCommandPolicies(
+@@ -770,6 +834,8 @@ export function productPluginCommandPolicies(
            }),
            grants,
            clusterRegistrationProviders,
 +          ...(policy.githubOAuth === true && { githubOAuth: true }),
++          ...(policy.azureToken !== undefined && { azureToken: policy.azureToken }),
          });
        }
      }
@@ -7220,10 +7295,10 @@ index 293148351a580db24b4e0c87c135652523cc5cb2..064beecd279618d9e492104197659752
  Set the variables in `frontend/.env` or in the environment used to start or
  build the frontend. Restart the development server or rebuild the frontend
 diff --git a/source/docs/development/plugins/command-capabilities.md b/source/docs/development/plugins/command-capabilities.md
-index 8fddbc8f8e8872b124ac4eae3eaef9eb7f6f2c30..b63bd64ab46250fec2cbf6bed9a1d4bd23b4f7e8 100644
+index 8fddbc8f8e8872b124ac4eae3eaef9eb7f6f2c30..19ca20e555bc3ae671e99e837edf78e51c4e74c3 100644
 --- a/source/docs/development/plugins/command-capabilities.md
 +++ b/source/docs/development/plugins/command-capabilities.md
-@@ -285,6 +285,53 @@ regenerated after a main-frame reload and revoked when the window closes. A
+@@ -285,6 +285,75 @@ regenerated after a main-frame reload and revoked when the window closes. A
  token from another plugin, another window, or a previous load is rejected before
  a process is created.
  
@@ -7273,6 +7348,28 @@ index 8fddbc8f8e8872b124ac4eae3eaef9eb7f6f2c30..b63bd64ab46250fec2cbf6bed9a1d4bd
 +before delivering asynchronous results. Capture the facade locally rather than
 +publishing it on `window`. Plugins still share a JavaScript realm: this limits
 +direct unauthorized API use, not malicious code with same-realm access.
++
++## Private Azure token function
++
++Products can connect one trusted authentication plugin to selected consumers
++using `runCommands[].azureToken`. Grant `"provider"` to the exact plugin that
++owns token acquisition and `"consumer"` to each exact plugin that may retrieve
++the function:
++
++```ts
++type AzTokenFunction = (scope?: string, options?: unknown) => Promise<unknown>;
++
++declare const setAzTokenFunction: (func: AzTokenFunction) => void;
++declare const getAzTokenFunction: () => AzTokenFunction | undefined;
++```
++
++Headlamp injects `setAzTokenFunction` only into the provider and
++`getAzTokenFunction` only into consumers. The provider registers its existing
++function during plugin evaluation; consumers call the getter when making an
++authenticated request. The bridge is recreated for each plugin load and is not
++published on `window`, so an unrelated or stale plugin load receives no setter,
++getter, or function. The grant is allowed only for `shipped` and `development`
++inventories, not `user` installations.
 +
  ## Security Considerations
  
@@ -10564,6 +10661,193 @@ index 13483d9e8dff20ba2f1a143b0b9d381de81ba701..7f2882c44a32c50f913ebfee9380982e
    "registerClusterStatus": [Function],
    "registerCustomCreateProject": [Function],
    "registerDetailsViewHeaderAction": [Function],
+diff --git a/source/frontend/src/plugin/azureToken.test.ts b/source/frontend/src/plugin/azureToken.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5cb934668f45865c47f8889d14f88cec8e766253
+--- /dev/null
++++ b/source/frontend/src/plugin/azureToken.test.ts
+@@ -0,0 +1,94 @@
++/*
++ * Copyright 2025 The Kubernetes Authors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++import { describe, expect, it } from 'vitest';
++import {
++  type AzTokenFunction,
++  createPluginAzureTokenBridge,
++  getPluginAzureTokenArgValues,
++} from './azureToken';
++import type { PluginCommandCapability } from './commandCapabilities';
++import type { PluginInfo } from './pluginsSlice';
++
++const CAPABILITY = 'a'.repeat(64);
++const provider = {
++  name: '@example/provider',
++  folderName: 'provider',
++  source: 'shipped',
++  type: 'shipped',
++} as PluginInfo;
++const providerCapability: PluginCommandCapability = {
++  bundleName: 'provider',
++  packageName: '@example/provider',
++  source: 'shipped',
++  capability: CAPABILITY,
++  clusterRegistrationProviders: [],
++  azureToken: 'provider',
++};
++
++describe('plugin Azure token bridge', () => {
++  it('injects only the granted setter and getter', () => {
++    const bridge = createPluginAzureTokenBridge();
++    const consumer = { ...provider, name: '@example/consumer', folderName: 'consumer' };
++    const consumerCapability = {
++      ...providerCapability,
++      bundleName: 'consumer',
++      packageName: '@example/consumer',
++      azureToken: 'consumer' as const,
++    };
++    const [providerNames, providerValues] = getPluginAzureTokenArgValues(
++      [providerCapability],
++      provider,
++      bridge
++    );
++    const [consumerNames, consumerValues] = getPluginAzureTokenArgValues(
++      [consumerCapability],
++      consumer,
++      bridge
++    );
++    const tokenFunction = async () => ({ token: 'private', expiresOnTimestamp: 1 });
++
++    expect(providerNames).toEqual(['setAzTokenFunction']);
++    expect(consumerNames).toEqual(['getAzTokenFunction']);
++    (providerValues[0] as (func: AzTokenFunction) => void)(tokenFunction);
++    expect((consumerValues[0] as () => AzTokenFunction | undefined)()).toBe(tokenFunction);
++  });
++
++  it.each([
++    ['an unrelated package', { ...provider, name: '@attacker/plugin' }],
++    ['an unrelated bundle', { ...provider, folderName: 'attacker' }],
++    ['a different inventory', { ...provider, source: 'user', type: 'user' }],
++    ['an ungranted capability', provider, { ...providerCapability, azureToken: undefined }],
++    ['a malformed capability', provider, { ...providerCapability, capability: 'secret' }],
++  ])('withholds both functions from %s', (_name, plugin, capability = providerCapability) => {
++    expect(
++      getPluginAzureTokenArgValues(
++        [capability as PluginCommandCapability],
++        plugin as PluginInfo,
++        createPluginAzureTokenBridge()
++      )
++    ).toEqual([[], []]);
++  });
++
++  it('does not retain a token function across loader runs', () => {
++    const first = createPluginAzureTokenBridge();
++    const second = createPluginAzureTokenBridge();
++    first.setAzTokenFunction(async () => ({ token: 'private', expiresOnTimestamp: 1 }));
++
++    expect(first.getAzTokenFunction()).toBeDefined();
++    expect(second.getAzTokenFunction()).toBeUndefined();
++  });
++});
+diff --git a/source/frontend/src/plugin/azureToken.ts b/source/frontend/src/plugin/azureToken.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1e9c230527f69628058f0fc79df994dfadfd287c
+--- /dev/null
++++ b/source/frontend/src/plugin/azureToken.ts
+@@ -0,0 +1,81 @@
++/*
++ * Copyright 2025 The Kubernetes Authors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++import { findPluginCapability, type PluginCommandCapability } from './commandCapabilities';
++import type { PluginInfo } from './pluginsSlice';
++
++/** Azure token response shared with explicitly granted consumer plugins. */
++export interface AzAccessToken {
++  token: string;
++  expiresOnTimestamp: number;
++}
++
++/** Options accepted by the product's Azure authentication function. */
++export interface AzTokenOptions {
++  tenantId?: string;
++  abortSignal?: AbortSignal;
++  enableCae?: boolean;
++}
++
++/** Function registered by the product's Azure authentication plugin. */
++export type AzTokenFunction = (scope?: string, options?: AzTokenOptions) => Promise<AzAccessToken>;
++
++/** Private functions shared by the one provider and explicitly granted consumers. */
++export interface PluginAzureTokenBridge {
++  setAzTokenFunction(func: AzTokenFunction): void;
++  getAzTokenFunction(): AzTokenFunction | undefined;
++}
++
++/**
++ * Creates an isolated bridge for one plugin-loader run.
++ *
++ * @returns Private provider and consumer functions for lexical plugin injection.
++ */
++export function createPluginAzureTokenBridge(): PluginAzureTokenBridge {
++  let tokenFunction: AzTokenFunction | undefined;
++  return Object.freeze({
++    setAzTokenFunction(func: AzTokenFunction) {
++      if (typeof func === 'function') tokenFunction = func;
++    },
++    getAzTokenFunction() {
++      return tokenFunction;
++    },
++  });
++}
++
++/**
++ * Builds lexical Azure token arguments only for the exact granted identity.
++ *
++ * @param capabilities - Capabilities returned by Electron's main process.
++ * @param plugin - Plugin package and inventory metadata.
++ * @param bridge - Private bridge shared for the current plugin-loader run.
++ * @returns The provider setter or consumer getter, or no arguments without a grant.
++ */
++export function getPluginAzureTokenArgValues(
++  capabilities: PluginCommandCapability[],
++  plugin: PluginInfo,
++  bridge: PluginAzureTokenBridge
++): [string[], unknown[]] {
++  const capability = findPluginCapability(capabilities, plugin);
++  if (!capability || !/^[0-9a-f]{64}$/.test(capability.capability)) return [[], []];
++  if (capability.azureToken === 'provider') {
++    return [['setAzTokenFunction'], [bridge.setAzTokenFunction]];
++  }
++  if (capability.azureToken === 'consumer') {
++    return [['getAzTokenFunction'], [bridge.getAzTokenFunction]];
++  }
++  return [[], []];
++}
 diff --git a/source/frontend/src/plugin/clusterPreOpen.ts b/source/frontend/src/plugin/clusterPreOpen.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..2db0b80a1378bba98874a70959abb4dd149c45e8
@@ -10850,15 +11134,17 @@ index 7557eb4e0b64795b5547452925098a453c392a91..7400a914c895c646506edf820e231f96
      ];
      const bridge = { register: vi.fn().mockResolvedValue(capabilities) };
 diff --git a/source/frontend/src/plugin/commandCapabilities.ts b/source/frontend/src/plugin/commandCapabilities.ts
-index 2211247cce60880b57a1645bf635068b467224d9..b5eeb5b3618a837a4dc95ee0b4888434481c52e2 100644
+index 2211247cce60880b57a1645bf635068b467224d9..8d836720b5a4fb93fb3879548d3cc96795d73d70 100644
 --- a/source/frontend/src/plugin/commandCapabilities.ts
 +++ b/source/frontend/src/plugin/commandCapabilities.ts
-@@ -83,6 +83,8 @@ export interface PluginCommandCapability {
+@@ -83,6 +83,10 @@ export interface PluginCommandCapability {
    capability: string;
    /** Provider IDs this exact plugin identity may invoke. */
    clusterRegistrationProviders: string[];
 +  /** Present and true only when this plugin identity may use GitHub OAuth. */
 +  githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
  }
  
  interface PluginCommandCapabilitiesBridge {
@@ -11290,10 +11576,10 @@ index 0000000000000000000000000000000000000000..22d133b782d49cbc0cf8ec6e5412b2a8
 +  return [['pluginGitHubOAuth'], [createPluginGitHubOAuth(capability.capability, bridge)]];
 +}
 diff --git a/source/frontend/src/plugin/index.test.ts b/source/frontend/src/plugin/index.test.ts
-index 9bc782bbcf2cac77169372edf474e149d462628b..8229d4c8dce8515927c869674c408d6cd124fc00 100644
+index 9bc782bbcf2cac77169372edf474e149d462628b..837952223a7d7abab862dd57f2ef754efbe67046 100644
 --- a/source/frontend/src/plugin/index.test.ts
 +++ b/source/frontend/src/plugin/index.test.ts
-@@ -14,7 +14,100 @@
+@@ -14,7 +14,184 @@
   * limitations under the License.
   */
  
@@ -11392,22 +11678,107 @@ index 9bc782bbcf2cac77169372edf474e149d462628b..8229d4c8dce8515927c869674c408d6c
 +    }
 +  );
 +});
++
++describe('private Azure token loader injection', () => {
++  afterEach(() => {
++    vi.unstubAllGlobals();
++  });
++
++  it('injects a provider setter and consumer getter only for exact grants', async () => {
++    const probes: Record<string, unknown> = {};
++    vi.stubGlobal('azureTokenLoaderProbes', probes);
++    const plugins = ['provider', 'consumer', 'other'].map(name => ({
++      name,
++      source: 'shipped',
++      type: 'shipped',
++      path: `static-plugins/${name}`,
++    }));
++    const sources: Record<string, string> = {
++      provider: `
++        window.azureTokenLoaderProbes.providerSetter = typeof setAzTokenFunction;
++        if (typeof setAzTokenFunction !== 'undefined') {
++          setAzTokenFunction(async scope => ({ token: 'private', expiresOnTimestamp: 1, scope }));
++        }
++      `,
++      consumer: `
++        window.azureTokenLoaderProbes.consumerGetter = typeof getAzTokenFunction;
++        if (typeof getAzTokenFunction !== 'undefined') {
++          window.azureTokenLoaderProbes.token = getAzTokenFunction()('scope').then(result => result.token);
++        }
++      `,
++      other: `
++        window.azureTokenLoaderProbes.otherSetter = typeof setAzTokenFunction;
++        window.azureTokenLoaderProbes.otherGetter = typeof getAzTokenFunction;
++      `,
++    };
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (input: string | URL | Request) => {
++        const url = new URL(
++          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
++          'http://localhost'
++        );
++        if (url.pathname === '/plugins') return new Response(JSON.stringify(plugins));
++        const name = plugins.find(plugin => url.pathname.includes(`/${plugin.name}/`))?.name;
++        if (!name) throw new Error(`Unexpected plugin fixture URL: ${url}`);
++        if (url.pathname.endsWith('/main.js')) return new Response(sources[name]);
++        if (url.pathname.endsWith('/package.json')) {
++          return new Response(
++            JSON.stringify({
++              name: `@example/${name}`,
++              version: '1.0.0',
++              devDependencies: { '@kinvolk/headlamp-plugin': '1.0.0' },
++            })
++          );
++        }
++        throw new Error(`Unexpected plugin fixture URL: ${url}`);
++      })
++    );
++    vi.stubGlobal('desktopApi', {
++      receive: (channel: string, callback: (value: object) => void) => {
++        if (channel === 'plugin-permission-secrets') callback({});
++      },
++      send: vi.fn(),
++      commandCapabilities: {
++        register: async () =>
++          plugins.map(({ name }, index) => ({
++            bundleName: name,
++            packageName: `@example/${name}`,
++            source: 'shipped',
++            capability: String.fromCharCode(97 + index).repeat(64),
++            clusterRegistrationProviders: [],
++            ...(name === 'provider' && { azureToken: 'provider' }),
++            ...(name === 'consumer' && { azureToken: 'consumer' }),
++          })),
++      },
++    });
++
++    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
++
++    expect(probes.providerSetter).toBe('function');
++    expect(probes.consumerGetter).toBe('function');
++    expect(probes.otherSetter).toBe('undefined');
++    expect(probes.otherGetter).toBe('undefined');
++    await expect(probes.token).resolves.toBe('private');
++  });
++});
  
  describe('beforePluginStartupDeadline', () => {
    afterEach(() => {
 diff --git a/source/frontend/src/plugin/index.ts b/source/frontend/src/plugin/index.ts
-index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddfeeee0343 100644
+index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6bffdebc00 100644
 --- a/source/frontend/src/plugin/index.ts
 +++ b/source/frontend/src/plugin/index.ts
-@@ -53,6 +53,7 @@ import * as Utils from '../lib/util';
+@@ -53,6 +53,8 @@ import * as Utils from '../lib/util';
  import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
  import store from '../redux/stores/store';
  import * as stateless from '../stateless/index';
++import { createPluginAzureTokenBridge, getPluginAzureTokenArgValues } from './azureToken';
 +import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
  import {
    createPluginRunCommand,
    findCommandCapability,
-@@ -65,15 +66,16 @@ import {
+@@ -65,15 +67,16 @@ import {
    getDormantDevelopmentPluginSettings,
  } from './developmentPlugins';
  import { fetchPluginResource } from './fetchPluginResource';
@@ -11427,7 +11798,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
    ApiProxy,
    ReactMonacoEditor: {
      ...ReactMonacoEditor,
-@@ -116,10 +118,23 @@ window.pluginLib = {
+@@ -116,10 +119,23 @@ window.pluginLib = {
    Headlamp,
    Plugin,
    useTranslation,
@@ -11451,7 +11822,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
  
  // backwards compat.
  window.pluginLib.MuiCore = window.pluginLib.MuiMaterial;
-@@ -374,26 +389,6 @@ export function updateSettingsPackages(
+@@ -374,26 +390,6 @@ export function updateSettingsPackages(
    });
  }
  
@@ -11478,7 +11849,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
  const PLUGIN_LOADING_ERROR = HeadlampEventType.PLUGIN_LOADING_ERROR;
  const consoleError = console.error;
  const storeDispatch = store.dispatch;
-@@ -567,6 +562,16 @@ export async function fetchAndExecutePlugins(
+@@ -567,6 +563,16 @@ export async function fetchAndExecutePlugins(
    const sources = await sourcesPromise;
    const packageInfos = await packageInfosPromise;
    const permissionSecrets = await beforePluginStartupDeadline(permissionSecretsPromise, deadline);
@@ -11495,16 +11866,17 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
    // Update settings to include all plugin versions (by name + type)
    let updatedSettingsPackages = updateSettingsPackages(packageInfos, settingsPackages);
  
-@@ -664,6 +669,8 @@ export async function fetchAndExecutePlugins(
+@@ -664,6 +670,9 @@ export async function fetchAndExecutePlugins(
    const pluginDesktopApiSend = window?.desktopApi?.send;
    const pluginDesktopApiReceive = window?.desktopApi?.receive;
    const pluginRegisterCluster = window?.desktopApi?.registerCluster;
 +  const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
 +  const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
++  const pluginAzureTokenBridge = createPluginAzureTokenBridge();
    const internalRunCommand = runCommand;
    const PrivateFunction = Function;
    const internalRunPlugin = runPlugin;
-@@ -686,7 +693,7 @@ export async function fetchAndExecutePlugins(
+@@ -686,7 +695,7 @@ export async function fetchAndExecutePlugins(
          pluginPath: pluginPathsToExecute[index],
          packageName: packageInfosToExecute[index].name,
          packageVersion: packageInfosToExecute[index].version || '',
@@ -11513,7 +11885,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
          handleError: handlePluginRunError,
          getAllowedPermissions: (pluginName, pluginPath, secrets): Record<string, number> => {
            const secretsToReturn: Record<string, number> = {};
-@@ -712,16 +719,17 @@ export async function fetchAndExecutePlugins(
+@@ -712,16 +721,17 @@ export async function fetchAndExecutePlugins(
              secretsToReturn['runCmd-az'] = secrets['runCmd-az'];
            }
  
@@ -11536,7 +11908,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
            const commandCapability = findCommandCapability(
              commandCapabilities,
              packageInfosToExecute[index]
-@@ -737,6 +745,16 @@ export async function fetchAndExecutePlugins(
+@@ -737,6 +747,16 @@ export async function fetchAndExecutePlugins(
              argumentNames.push('pluginRunCommand', 'pluginPath');
              argumentValues.push(productRunCommand, pluginPath);
            }
@@ -11553,7 +11925,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
            const [registrationArgs, registrationValues] = getPluginClusterRegistrationArgValues(
              commandCapabilities,
              packageInfosToExecute[index],
-@@ -744,6 +762,13 @@ export async function fetchAndExecutePlugins(
+@@ -744,6 +764,20 @@ export async function fetchAndExecutePlugins(
            );
            argumentNames.push(...registrationArgs);
            argumentValues.push(...registrationValues);
@@ -11564,10 +11936,17 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
 +          );
 +          argumentNames.push(...gitHubOAuthArgs);
 +          argumentValues.push(...gitHubOAuthValues);
++          const [azureTokenArgs, azureTokenValues] = getPluginAzureTokenArgValues(
++            commandCapabilities,
++            packageInfosToExecute[index],
++            pluginAzureTokenBridge
++          );
++          argumentNames.push(...azureTokenArgs);
++          argumentValues.push(...azureTokenValues);
            const storageNamespace = secureStorageNamespaces[index];
            const storageCapability = storageNamespace
              ? secureStorageCapabilities[storageNamespace]
-@@ -771,7 +796,9 @@ export async function fetchAndExecutePlugins(
+@@ -771,7 +805,9 @@ export async function fetchAndExecutePlugins(
      return 0;
    });
  
@@ -11578,7 +11957,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
  
    // Initialize plugin i18n after plugins are loaded
    await initializePluginsI18n(packageInfos, pluginPaths, deadline);
-@@ -780,13 +807,24 @@ export async function fetchAndExecutePlugins(
+@@ -780,13 +816,24 @@ export async function fetchAndExecutePlugins(
  }
  
  /**
@@ -11604,7 +11983,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
    for (let i = 0; i < packageInfos.length; i++) {
      const packageInfo = packageInfos[i];
      const pluginPath = pluginPaths[i];
-@@ -796,11 +834,6 @@ async function initializePluginsI18n(
+@@ -796,11 +843,6 @@ async function initializePluginsI18n(
        deadline
      );
    }
@@ -11616,7 +11995,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..2f181782b1b887c15ccf3f376fe00ddf
  }
  
  /**
-@@ -848,11 +881,11 @@ async function afterPluginsRun(
+@@ -848,11 +890,11 @@ async function afterPluginsRun(
   *
   * @returns promise with permissions secrets like { 'runCmd-minikube': 1235555 }
   */

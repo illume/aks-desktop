@@ -1,6 +1,6 @@
-From 236bae7785fbd7ad4266ad4f12aeadfa00c2b803 Mon Sep 17 00:00:00 2001
+From e57ceb15f00d8d9efb03c09e2831f55f2ad13474 Mon Sep 17 00:00:00 2001
 From: Copilot <copilot@github.com>
-Date: Wed, 23 Dec 2026 00:50:17 +0000
+Date: Wed, 23 Dec 2026 00:55:02 +0000
 Subject: [PATCH] Inject scoped Azure token functions into plugins
 
 ---
@@ -11,16 +11,16 @@ Subject: [PATCH] Inject scoped Azure token functions into plugins
  app/scripts/build-manifest.ts                 | 18 ++++
  .../plugins/command-capabilities.md           | 22 +++++
  frontend/src/plugin/azureToken.test.ts        | 94 +++++++++++++++++++
- frontend/src/plugin/azureToken.ts             | 84 +++++++++++++++++
+ frontend/src/plugin/azureToken.ts             | 81 ++++++++++++++++
  frontend/src/plugin/commandCapabilities.ts    |  2 +
  frontend/src/plugin/index.test.ts             | 84 +++++++++++++++++
- frontend/src/plugin/index.ts                  | 12 +++
- 11 files changed, 374 insertions(+), 1 deletion(-)
+ frontend/src/plugin/index.ts                  |  9 ++
+ 11 files changed, 368 insertions(+), 1 deletion(-)
  create mode 100644 frontend/src/plugin/azureToken.test.ts
  create mode 100644 frontend/src/plugin/azureToken.ts
 
 diff --git a/app/app-build-manifest.schema.json b/app/app-build-manifest.schema.json
-index 3bdf23d..b9be887 100644
+index 3bdf23df9..b9be88706 100644
 --- a/app/app-build-manifest.schema.json
 +++ b/app/app-build-manifest.schema.json
 @@ -286,6 +286,11 @@
@@ -46,7 +46,7 @@ index 3bdf23d..b9be887 100644
            }
          }
 diff --git a/app/electron/build-manifest.test.ts b/app/electron/build-manifest.test.ts
-index 59529c6..ddae113 100644
+index 59529c600..ddae1131e 100644
 --- a/app/electron/build-manifest.test.ts
 +++ b/app/electron/build-manifest.test.ts
 @@ -1089,6 +1089,50 @@ describe('build manifest selection', () => {
@@ -101,7 +101,7 @@ index 59529c6..ddae113 100644
      const moduleUrl = pathToFileURL(path.join(appPath, 'scripts/build-manifest.ts')).href;
  
 diff --git a/app/electron/runCmd.test.ts b/app/electron/runCmd.test.ts
-index 4d0206b..dfc15de 100644
+index 4d0206ba2..dfc15de04 100644
 --- a/app/electron/runCmd.test.ts
 +++ b/app/electron/runCmd.test.ts
 @@ -2847,6 +2847,7 @@ describe('GitHub OAuth command-capability grant', () => {
@@ -121,7 +121,7 @@ index 4d0206b..dfc15de 100644
    });
  
 diff --git a/app/electron/runCmd.ts b/app/electron/runCmd.ts
-index c2a5cea..b6c04f2 100644
+index c2a5cea60..b6c04f2c6 100644
 --- a/app/electron/runCmd.ts
 +++ b/app/electron/runCmd.ts
 @@ -101,6 +101,8 @@ export interface ProductPluginCommandPolicy {
@@ -151,7 +151,7 @@ index c2a5cea..b6c04f2 100644
      capabilityRegistry.set(capability, { ...policy, webContentsId });
    }
 diff --git a/app/scripts/build-manifest.ts b/app/scripts/build-manifest.ts
-index a8c3ac6..3fc723d 100644
+index a8c3ac66d..3fc723de9 100644
 --- a/app/scripts/build-manifest.ts
 +++ b/app/scripts/build-manifest.ts
 @@ -135,6 +135,8 @@ export interface ProductPluginRunCommands {
@@ -208,7 +208,7 @@ index a8c3ac6..3fc723d 100644
        }
      }
 diff --git a/docs/development/plugins/command-capabilities.md b/docs/development/plugins/command-capabilities.md
-index b63bd64..19ca20e 100644
+index b63bd64ab..19ca20e55 100644
 --- a/docs/development/plugins/command-capabilities.md
 +++ b/docs/development/plugins/command-capabilities.md
 @@ -332,6 +332,28 @@ before delivering asynchronous results. Capture the facade locally rather than
@@ -242,12 +242,12 @@ index b63bd64..19ca20e 100644
  Reviewers should treat every command grant as security-sensitive. A permitted
 diff --git a/frontend/src/plugin/azureToken.test.ts b/frontend/src/plugin/azureToken.test.ts
 new file mode 100644
-index 0000000..24f9b7a
+index 000000000..5cb934668
 --- /dev/null
 +++ b/frontend/src/plugin/azureToken.test.ts
 @@ -0,0 +1,94 @@
 +/*
-+ * Copyright 2026 The Kubernetes Authors
++ * Copyright 2025 The Kubernetes Authors
 + *
 + * Licensed under the Apache License, Version 2.0 (the "License");
 + * you may not use this file except in compliance with the License.
@@ -264,9 +264,9 @@ index 0000000..24f9b7a
 +
 +import { describe, expect, it } from 'vitest';
 +import {
++  type AzTokenFunction,
 +  createPluginAzureTokenBridge,
 +  getPluginAzureTokenArgValues,
-+  type AzTokenFunction,
 +} from './azureToken';
 +import type { PluginCommandCapability } from './commandCapabilities';
 +import type { PluginInfo } from './pluginsSlice';
@@ -342,12 +342,12 @@ index 0000000..24f9b7a
 +});
 diff --git a/frontend/src/plugin/azureToken.ts b/frontend/src/plugin/azureToken.ts
 new file mode 100644
-index 0000000..d169d02
+index 000000000..1e9c23052
 --- /dev/null
 +++ b/frontend/src/plugin/azureToken.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,81 @@
 +/*
-+ * Copyright 2026 The Kubernetes Authors
++ * Copyright 2025 The Kubernetes Authors
 + *
 + * Licensed under the Apache License, Version 2.0 (the "License");
 + * you may not use this file except in compliance with the License.
@@ -379,10 +379,7 @@ index 0000000..d169d02
 +}
 +
 +/** Function registered by the product's Azure authentication plugin. */
-+export type AzTokenFunction = (
-+  scope?: string,
-+  options?: AzTokenOptions
-+) => Promise<AzAccessToken>;
++export type AzTokenFunction = (scope?: string, options?: AzTokenOptions) => Promise<AzAccessToken>;
 +
 +/** Private functions shared by the one provider and explicitly granted consumers. */
 +export interface PluginAzureTokenBridge {
@@ -431,7 +428,7 @@ index 0000000..d169d02
 +  return [[], []];
 +}
 diff --git a/frontend/src/plugin/commandCapabilities.ts b/frontend/src/plugin/commandCapabilities.ts
-index b5eeb5b..8d83672 100644
+index b5eeb5b36..8d836720b 100644
 --- a/frontend/src/plugin/commandCapabilities.ts
 +++ b/frontend/src/plugin/commandCapabilities.ts
 @@ -85,6 +85,8 @@ export interface PluginCommandCapability {
@@ -444,7 +441,7 @@ index b5eeb5b..8d83672 100644
  
  interface PluginCommandCapabilitiesBridge {
 diff --git a/frontend/src/plugin/index.test.ts b/frontend/src/plugin/index.test.ts
-index 8229d4c..8379522 100644
+index 8229d4c8d..837952223 100644
 --- a/frontend/src/plugin/index.test.ts
 +++ b/frontend/src/plugin/index.test.ts
 @@ -109,6 +109,90 @@ describe('private GitHub OAuth loader injection', () => {
@@ -539,21 +536,18 @@ index 8229d4c..8379522 100644
    afterEach(() => {
      vi.useRealTimers();
 diff --git a/frontend/src/plugin/index.ts b/frontend/src/plugin/index.ts
-index 2f18178..a28db46 100644
+index 2f181782b..170dc023a 100644
 --- a/frontend/src/plugin/index.ts
 +++ b/frontend/src/plugin/index.ts
-@@ -53,6 +53,10 @@ import * as Utils from '../lib/util';
+@@ -53,6 +53,7 @@ import * as Utils from '../lib/util';
  import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
  import store from '../redux/stores/store';
  import * as stateless from '../stateless/index';
-+import {
-+  createPluginAzureTokenBridge,
-+  getPluginAzureTokenArgValues,
-+} from './azureToken';
++import { createPluginAzureTokenBridge, getPluginAzureTokenArgValues } from './azureToken';
  import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
  import {
    createPluginRunCommand,
-@@ -671,6 +675,7 @@ export async function fetchAndExecutePlugins(
+@@ -671,6 +672,7 @@ export async function fetchAndExecutePlugins(
    const pluginRegisterCluster = window?.desktopApi?.registerCluster;
    const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
    const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
@@ -561,7 +555,7 @@ index 2f18178..a28db46 100644
    const internalRunCommand = runCommand;
    const PrivateFunction = Function;
    const internalRunPlugin = runPlugin;
-@@ -769,6 +774,13 @@ export async function fetchAndExecutePlugins(
+@@ -769,6 +771,13 @@ export async function fetchAndExecutePlugins(
            );
            argumentNames.push(...gitHubOAuthArgs);
            argumentValues.push(...gitHubOAuthValues);
