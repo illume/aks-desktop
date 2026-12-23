@@ -300,6 +300,27 @@ test('the installed host provides the GitHub sign-in, callback and refresh bridg
   assert.doesNotMatch(provider, /secure-storage\.json|safeStorage/);
 });
 
+test('the patched Headlamp loader scopes Azure token functions to granted plugins', () => {
+  const loader = fs.readFileSync(
+    path.join(HEADLAMP_SOURCE_DIR, 'frontend', 'src', 'plugin', 'index.ts'),
+    'utf8'
+  );
+  const bridge = fs.readFileSync(
+    path.join(HEADLAMP_SOURCE_DIR, 'frontend', 'src', 'plugin', 'azureToken.ts'),
+    'utf8'
+  );
+  const capabilities = fs.readFileSync(
+    path.join(HEADLAMP_SOURCE_DIR, 'frontend', 'src', 'plugin', 'commandCapabilities.ts'),
+    'utf8'
+  );
+
+  assert.match(loader, /getPluginAzureTokenArgValues/);
+  assert.match(bridge, /\['setAzTokenFunction'\]/);
+  assert.match(bridge, /\['getAzTokenFunction'\]/);
+  assert.match(capabilities, /azureToken\?: 'provider' \| 'consumer'/);
+  assert.doesNotMatch(bridge, /window\.__|desktopApi/);
+});
+
 test('source builds use explicit, reviewed install scripts', () => {
   for (const lifecycle of ['preinstall', 'install', 'postinstall']) {
     assert.equal(packageManifest.scripts[lifecycle], undefined);
@@ -789,7 +810,7 @@ test('AKS product policy owns development and production command grants', () => 
   );
   assert.equal(aksDesktop.capabilities, undefined);
   assert.equal(aksDesktopManifest.headlamp.runCommands, undefined);
-  assert.equal(rootManifest.headlamp.runCommands.length, 6);
+  assert.equal(rootManifest.headlamp.runCommands.length, 8);
   const policies: any[] = rootManifest.headlamp.runCommands.slice(0, 4);
   assert.deepEqual(
     policies.map(policy => ({
@@ -880,10 +901,34 @@ test('AKS product policy owns development and production command grants', () => 
       ],
     },
   ]);
+  assert.equal(policies[0].azureToken, 'provider');
+  assert.equal(policies[2].azureToken, 'provider');
+  const azureTokenConsumers = rootManifest.headlamp.runCommands.filter(
+    (policy: any) => policy.azureToken === 'consumer'
+  );
+  assert.deepEqual(
+    azureTokenConsumers.map((policy: any) => ({
+      environment: policy.environment,
+      pluginLocation: policy.pluginLocation,
+      plugins: policy.plugins,
+    })),
+    [
+      {
+        environment: 'development',
+        pluginLocation: 'development',
+        plugins: [{ bundleName: 'insights-plugin', packageName: 'insights-plugin' }],
+      },
+      {
+        environment: 'production',
+        pluginLocation: 'shipped',
+        plugins: [{ bundleName: 'insights-plugin', packageName: 'insights-plugin' }],
+      },
+    ]
+  );
 });
 
 test('standalone local plugin owns its CLI without adding a shipped plugin or public catalog grant', () => {
-  const policies: any[] = rootManifest.headlamp.runCommands.slice(4);
+  const policies: any[] = rootManifest.headlamp.runCommands.slice(6);
   assert.deepEqual(policies.map(policy => policy.environment), ['development', 'production']);
   assert.deepEqual(policies[0].commands, policies[1].commands);
   for (const policy of policies) {

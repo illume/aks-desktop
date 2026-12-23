@@ -1,0 +1,580 @@
+From 236bae7785fbd7ad4266ad4f12aeadfa00c2b803 Mon Sep 17 00:00:00 2001
+From: Copilot <copilot@github.com>
+Date: Wed, 23 Dec 2026 00:50:17 +0000
+Subject: [PATCH] Inject scoped Azure token functions into plugins
+
+---
+ app/app-build-manifest.schema.json            |  8 +-
+ app/electron/build-manifest.test.ts           | 44 +++++++++
+ app/electron/runCmd.test.ts                   |  2 +
+ app/electron/runCmd.ts                        |  5 +
+ app/scripts/build-manifest.ts                 | 18 ++++
+ .../plugins/command-capabilities.md           | 22 +++++
+ frontend/src/plugin/azureToken.test.ts        | 94 +++++++++++++++++++
+ frontend/src/plugin/azureToken.ts             | 84 +++++++++++++++++
+ frontend/src/plugin/commandCapabilities.ts    |  2 +
+ frontend/src/plugin/index.test.ts             | 84 +++++++++++++++++
+ frontend/src/plugin/index.ts                  | 12 +++
+ 11 files changed, 374 insertions(+), 1 deletion(-)
+ create mode 100644 frontend/src/plugin/azureToken.test.ts
+ create mode 100644 frontend/src/plugin/azureToken.ts
+
+diff --git a/app/app-build-manifest.schema.json b/app/app-build-manifest.schema.json
+index 3bdf23d..b9be887 100644
+--- a/app/app-build-manifest.schema.json
++++ b/app/app-build-manifest.schema.json
+@@ -286,6 +286,11 @@
+         "githubOAuth": {
+           "type": "boolean",
+           "description": "Grants these exact plugin identities the product's top-level githubOAuth client through their private command capability. Not allowed for user-installed plugins."
++        },
++        "azureToken": {
++          "type": "string",
++          "enum": ["provider", "consumer"],
++          "description": "Grants this exact plugin identity the private Azure token setter (provider) or getter (consumer). Not allowed for user-installed plugins."
+         }
+       },
+       "required": ["environment", "pluginLocation", "plugins"],
+@@ -327,7 +332,8 @@
+           "then": {
+             "properties": {
+               "clusterRegistrationProviders": { "maxItems": 0 },
+-              "githubOAuth": { "const": false }
++              "githubOAuth": { "const": false },
++              "azureToken": false
+             }
+           }
+         }
+diff --git a/app/electron/build-manifest.test.ts b/app/electron/build-manifest.test.ts
+index 59529c6..ddae113 100644
+--- a/app/electron/build-manifest.test.ts
++++ b/app/electron/build-manifest.test.ts
+@@ -1089,6 +1089,50 @@ describe('build manifest selection', () => {
+     );
+   });
+ 
++  it('loads private Azure token bridge roles for exact plugin identities', () => {
++    const schema = JSON.parse(
++      fs.readFileSync(path.join(appPath, 'app-build-manifest.schema.json'), 'utf8')
++    );
++    const validate = addFormats(new Ajv()).compile(schema);
++    const policy = (pluginLocation: string, azureToken?: unknown) => ({
++      runCommands: [
++        {
++          environment: 'production',
++          pluginLocation,
++          plugins: [{ bundleName: 'example-plugin', packageName: '@example/plugin' }],
++          commands: [],
++          ...(azureToken !== undefined && { azureToken }),
++        },
++      ],
++    });
++
++    for (const azureToken of ['provider', 'consumer'] as const) {
++      expect(validate(policy('shipped', azureToken))).toBe(true);
++      expect(
++        productPluginCommandPolicies(
++          validateBuildManifest(policy('shipped', azureToken)),
++          'production'
++        )
++      ).toEqual([expect.objectContaining({ azureToken })]);
++    }
++    expect(validate(policy('shipped', 'reader'))).toBe(false);
++    expect(() => validateBuildManifest(policy('shipped', 'reader'))).toThrow(
++      'runCommands[0].azureToken'
++    );
++    const userPolicy = {
++      runCommands: [
++        {
++          ...policy('user', 'consumer').runCommands[0],
++          environment: 'development',
++        },
++      ],
++    };
++    expect(validate(userPolicy)).toBe(false);
++    expect(() => validateBuildManifest(userPolicy)).toThrow(
++      'cannot grant Azure tokens to user plugins'
++    );
++  });
++
+   it('loads with the native TypeScript type-stripping runtime', () => {
+     const moduleUrl = pathToFileURL(path.join(appPath, 'scripts/build-manifest.ts')).href;
+ 
+diff --git a/app/electron/runCmd.test.ts b/app/electron/runCmd.test.ts
+index 4d0206b..dfc15de 100644
+--- a/app/electron/runCmd.test.ts
++++ b/app/electron/runCmd.test.ts
+@@ -2847,6 +2847,7 @@ describe('GitHub OAuth command-capability grant', () => {
+           source: 'shipped',
+           grants,
+           githubOAuth: true,
++          azureToken: 'provider',
+         },
+         {
+           bundleName: 'other-plugin',
+@@ -2880,6 +2881,7 @@ describe('GitHub OAuth command-capability grant', () => {
+ 
+     expect(capabilities).toHaveLength(2);
+     expect(capabilities[0]).toMatchObject({ bundleName: 'oauth-plugin', githubOAuth: true });
++    expect(capabilities[0]).toMatchObject({ azureToken: 'provider' });
+     expect(capabilities[1]).not.toHaveProperty('githubOAuth');
+   });
+ 
+diff --git a/app/electron/runCmd.ts b/app/electron/runCmd.ts
+index c2a5cea..b6c04f2 100644
+--- a/app/electron/runCmd.ts
++++ b/app/electron/runCmd.ts
+@@ -101,6 +101,8 @@ export interface ProductPluginCommandPolicy {
+   }>;
+   /** Whether this exact plugin identity may use the product's GitHub OAuth client. */
+   githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
+ }
+ 
+ // Keep these IPC contract interfaces in sync with frontend/src/plugin/commandCapabilities.ts.
+@@ -170,6 +172,8 @@ export interface PluginCommandCapability {
+   clusterRegistrationProviders: string[];
+   /** Present and true only when this plugin identity may use GitHub OAuth. */
+   githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
+ }
+ 
+ /** Command capability state retained only by Electron's main process. */
+@@ -918,6 +922,7 @@ export function createProductCommandCapabilities(
+         provider => provider.id
+       ),
+       ...(policy.githubOAuth === true && { githubOAuth: true }),
++      ...(policy.azureToken !== undefined && { azureToken: policy.azureToken }),
+     });
+     capabilityRegistry.set(capability, { ...policy, webContentsId });
+   }
+diff --git a/app/scripts/build-manifest.ts b/app/scripts/build-manifest.ts
+index a8c3ac6..3fc723d 100644
+--- a/app/scripts/build-manifest.ts
++++ b/app/scripts/build-manifest.ts
+@@ -135,6 +135,8 @@ export interface ProductPluginRunCommands {
+   clusterRegistrationProviders?: ProductClusterRegistrationProvider[];
+   /** Grants these exact plugin identities the product's GitHub OAuth client. */
+   githubOAuth?: boolean;
++  /** Grants provider or consumer access to the private Azure token function bridge. */
++  azureToken?: 'provider' | 'consumer';
+ }
+ 
+ /** Validated command policy for one plugin identity and inventory. */
+@@ -164,6 +166,8 @@ export interface ProductPluginCommandPolicy {
+   clusterRegistrationProviders: ProductClusterRegistrationProvider[];
+   /** Present and true when this verified plugin identity may use GitHub OAuth. */
+   githubOAuth?: boolean;
++  /** Private Azure token bridge role for this verified plugin identity. */
++  azureToken?: 'provider' | 'consumer';
+ }
+ 
+ const COMMAND_POLICY_DOCS_FILE = 'docs/development/plugins/command-capabilities.md';
+@@ -592,6 +596,7 @@ export function productPluginCommandPolicies(
+             'commandSets',
+             'clusterRegistrationProviders',
+             'githubOAuth',
++            'azureToken',
+           ].includes(key)
+       )
+     ) {
+@@ -723,6 +728,18 @@ export function productPluginCommandPolicies(
+         `Build manifest runCommands[${index}] cannot grant GitHub OAuth to user plugins`
+       );
+     }
++    if (
++      policy.azureToken !== undefined &&
++      policy.azureToken !== 'provider' &&
++      policy.azureToken !== 'consumer'
++    ) {
++      throw new Error(`Invalid build manifest runCommands[${index}].azureToken`);
++    }
++    if (policy.pluginLocation === 'user' && policy.azureToken !== undefined) {
++      throw new Error(
++        `Build manifest runCommands[${index}] cannot grant Azure tokens to user plugins`
++      );
++    }
+     for (const tool of pluginExecutables) {
+       if (!parsedGrants.some(grant => grant.tool === tool)) {
+         throw new Error(`Unused build manifest runCommands[${index}] plugin executable ${tool}`);
+@@ -818,6 +835,7 @@ export function productPluginCommandPolicies(
+           grants,
+           clusterRegistrationProviders,
+           ...(policy.githubOAuth === true && { githubOAuth: true }),
++          ...(policy.azureToken !== undefined && { azureToken: policy.azureToken }),
+         });
+       }
+     }
+diff --git a/docs/development/plugins/command-capabilities.md b/docs/development/plugins/command-capabilities.md
+index b63bd64..19ca20e 100644
+--- a/docs/development/plugins/command-capabilities.md
++++ b/docs/development/plugins/command-capabilities.md
+@@ -332,6 +332,28 @@ before delivering asynchronous results. Capture the facade locally rather than
+ publishing it on `window`. Plugins still share a JavaScript realm: this limits
+ direct unauthorized API use, not malicious code with same-realm access.
+ 
++## Private Azure token function
++
++Products can connect one trusted authentication plugin to selected consumers
++using `runCommands[].azureToken`. Grant `"provider"` to the exact plugin that
++owns token acquisition and `"consumer"` to each exact plugin that may retrieve
++the function:
++
++```ts
++type AzTokenFunction = (scope?: string, options?: unknown) => Promise<unknown>;
++
++declare const setAzTokenFunction: (func: AzTokenFunction) => void;
++declare const getAzTokenFunction: () => AzTokenFunction | undefined;
++```
++
++Headlamp injects `setAzTokenFunction` only into the provider and
++`getAzTokenFunction` only into consumers. The provider registers its existing
++function during plugin evaluation; consumers call the getter when making an
++authenticated request. The bridge is recreated for each plugin load and is not
++published on `window`, so an unrelated or stale plugin load receives no setter,
++getter, or function. The grant is allowed only for `shipped` and `development`
++inventories, not `user` installations.
++
+ ## Security Considerations
+ 
+ Reviewers should treat every command grant as security-sensitive. A permitted
+diff --git a/frontend/src/plugin/azureToken.test.ts b/frontend/src/plugin/azureToken.test.ts
+new file mode 100644
+index 0000000..24f9b7a
+--- /dev/null
++++ b/frontend/src/plugin/azureToken.test.ts
+@@ -0,0 +1,94 @@
++/*
++ * Copyright 2026 The Kubernetes Authors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++import { describe, expect, it } from 'vitest';
++import {
++  createPluginAzureTokenBridge,
++  getPluginAzureTokenArgValues,
++  type AzTokenFunction,
++} from './azureToken';
++import type { PluginCommandCapability } from './commandCapabilities';
++import type { PluginInfo } from './pluginsSlice';
++
++const CAPABILITY = 'a'.repeat(64);
++const provider = {
++  name: '@example/provider',
++  folderName: 'provider',
++  source: 'shipped',
++  type: 'shipped',
++} as PluginInfo;
++const providerCapability: PluginCommandCapability = {
++  bundleName: 'provider',
++  packageName: '@example/provider',
++  source: 'shipped',
++  capability: CAPABILITY,
++  clusterRegistrationProviders: [],
++  azureToken: 'provider',
++};
++
++describe('plugin Azure token bridge', () => {
++  it('injects only the granted setter and getter', () => {
++    const bridge = createPluginAzureTokenBridge();
++    const consumer = { ...provider, name: '@example/consumer', folderName: 'consumer' };
++    const consumerCapability = {
++      ...providerCapability,
++      bundleName: 'consumer',
++      packageName: '@example/consumer',
++      azureToken: 'consumer' as const,
++    };
++    const [providerNames, providerValues] = getPluginAzureTokenArgValues(
++      [providerCapability],
++      provider,
++      bridge
++    );
++    const [consumerNames, consumerValues] = getPluginAzureTokenArgValues(
++      [consumerCapability],
++      consumer,
++      bridge
++    );
++    const tokenFunction = async () => ({ token: 'private', expiresOnTimestamp: 1 });
++
++    expect(providerNames).toEqual(['setAzTokenFunction']);
++    expect(consumerNames).toEqual(['getAzTokenFunction']);
++    (providerValues[0] as (func: AzTokenFunction) => void)(tokenFunction);
++    expect((consumerValues[0] as () => AzTokenFunction | undefined)()).toBe(tokenFunction);
++  });
++
++  it.each([
++    ['an unrelated package', { ...provider, name: '@attacker/plugin' }],
++    ['an unrelated bundle', { ...provider, folderName: 'attacker' }],
++    ['a different inventory', { ...provider, source: 'user', type: 'user' }],
++    ['an ungranted capability', provider, { ...providerCapability, azureToken: undefined }],
++    ['a malformed capability', provider, { ...providerCapability, capability: 'secret' }],
++  ])('withholds both functions from %s', (_name, plugin, capability = providerCapability) => {
++    expect(
++      getPluginAzureTokenArgValues(
++        [capability as PluginCommandCapability],
++        plugin as PluginInfo,
++        createPluginAzureTokenBridge()
++      )
++    ).toEqual([[], []]);
++  });
++
++  it('does not retain a token function across loader runs', () => {
++    const first = createPluginAzureTokenBridge();
++    const second = createPluginAzureTokenBridge();
++    first.setAzTokenFunction(async () => ({ token: 'private', expiresOnTimestamp: 1 }));
++
++    expect(first.getAzTokenFunction()).toBeDefined();
++    expect(second.getAzTokenFunction()).toBeUndefined();
++  });
++});
+diff --git a/frontend/src/plugin/azureToken.ts b/frontend/src/plugin/azureToken.ts
+new file mode 100644
+index 0000000..d169d02
+--- /dev/null
++++ b/frontend/src/plugin/azureToken.ts
+@@ -0,0 +1,84 @@
++/*
++ * Copyright 2026 The Kubernetes Authors
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++import { findPluginCapability, type PluginCommandCapability } from './commandCapabilities';
++import type { PluginInfo } from './pluginsSlice';
++
++/** Azure token response shared with explicitly granted consumer plugins. */
++export interface AzAccessToken {
++  token: string;
++  expiresOnTimestamp: number;
++}
++
++/** Options accepted by the product's Azure authentication function. */
++export interface AzTokenOptions {
++  tenantId?: string;
++  abortSignal?: AbortSignal;
++  enableCae?: boolean;
++}
++
++/** Function registered by the product's Azure authentication plugin. */
++export type AzTokenFunction = (
++  scope?: string,
++  options?: AzTokenOptions
++) => Promise<AzAccessToken>;
++
++/** Private functions shared by the one provider and explicitly granted consumers. */
++export interface PluginAzureTokenBridge {
++  setAzTokenFunction(func: AzTokenFunction): void;
++  getAzTokenFunction(): AzTokenFunction | undefined;
++}
++
++/**
++ * Creates an isolated bridge for one plugin-loader run.
++ *
++ * @returns Private provider and consumer functions for lexical plugin injection.
++ */
++export function createPluginAzureTokenBridge(): PluginAzureTokenBridge {
++  let tokenFunction: AzTokenFunction | undefined;
++  return Object.freeze({
++    setAzTokenFunction(func: AzTokenFunction) {
++      if (typeof func === 'function') tokenFunction = func;
++    },
++    getAzTokenFunction() {
++      return tokenFunction;
++    },
++  });
++}
++
++/**
++ * Builds lexical Azure token arguments only for the exact granted identity.
++ *
++ * @param capabilities - Capabilities returned by Electron's main process.
++ * @param plugin - Plugin package and inventory metadata.
++ * @param bridge - Private bridge shared for the current plugin-loader run.
++ * @returns The provider setter or consumer getter, or no arguments without a grant.
++ */
++export function getPluginAzureTokenArgValues(
++  capabilities: PluginCommandCapability[],
++  plugin: PluginInfo,
++  bridge: PluginAzureTokenBridge
++): [string[], unknown[]] {
++  const capability = findPluginCapability(capabilities, plugin);
++  if (!capability || !/^[0-9a-f]{64}$/.test(capability.capability)) return [[], []];
++  if (capability.azureToken === 'provider') {
++    return [['setAzTokenFunction'], [bridge.setAzTokenFunction]];
++  }
++  if (capability.azureToken === 'consumer') {
++    return [['getAzTokenFunction'], [bridge.getAzTokenFunction]];
++  }
++  return [[], []];
++}
+diff --git a/frontend/src/plugin/commandCapabilities.ts b/frontend/src/plugin/commandCapabilities.ts
+index b5eeb5b..8d83672 100644
+--- a/frontend/src/plugin/commandCapabilities.ts
++++ b/frontend/src/plugin/commandCapabilities.ts
+@@ -85,6 +85,8 @@ export interface PluginCommandCapability {
+   clusterRegistrationProviders: string[];
+   /** Present and true only when this plugin identity may use GitHub OAuth. */
+   githubOAuth?: boolean;
++  /** Private Azure token bridge role granted to this exact plugin identity. */
++  azureToken?: 'provider' | 'consumer';
+ }
+ 
+ interface PluginCommandCapabilitiesBridge {
+diff --git a/frontend/src/plugin/index.test.ts b/frontend/src/plugin/index.test.ts
+index 8229d4c..8379522 100644
+--- a/frontend/src/plugin/index.test.ts
++++ b/frontend/src/plugin/index.test.ts
+@@ -109,6 +109,90 @@ describe('private GitHub OAuth loader injection', () => {
+   );
+ });
+ 
++describe('private Azure token loader injection', () => {
++  afterEach(() => {
++    vi.unstubAllGlobals();
++  });
++
++  it('injects a provider setter and consumer getter only for exact grants', async () => {
++    const probes: Record<string, unknown> = {};
++    vi.stubGlobal('azureTokenLoaderProbes', probes);
++    const plugins = ['provider', 'consumer', 'other'].map(name => ({
++      name,
++      source: 'shipped',
++      type: 'shipped',
++      path: `static-plugins/${name}`,
++    }));
++    const sources: Record<string, string> = {
++      provider: `
++        window.azureTokenLoaderProbes.providerSetter = typeof setAzTokenFunction;
++        if (typeof setAzTokenFunction !== 'undefined') {
++          setAzTokenFunction(async scope => ({ token: 'private', expiresOnTimestamp: 1, scope }));
++        }
++      `,
++      consumer: `
++        window.azureTokenLoaderProbes.consumerGetter = typeof getAzTokenFunction;
++        if (typeof getAzTokenFunction !== 'undefined') {
++          window.azureTokenLoaderProbes.token = getAzTokenFunction()('scope').then(result => result.token);
++        }
++      `,
++      other: `
++        window.azureTokenLoaderProbes.otherSetter = typeof setAzTokenFunction;
++        window.azureTokenLoaderProbes.otherGetter = typeof getAzTokenFunction;
++      `,
++    };
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(async (input: string | URL | Request) => {
++        const url = new URL(
++          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
++          'http://localhost'
++        );
++        if (url.pathname === '/plugins') return new Response(JSON.stringify(plugins));
++        const name = plugins.find(plugin => url.pathname.includes(`/${plugin.name}/`))?.name;
++        if (!name) throw new Error(`Unexpected plugin fixture URL: ${url}`);
++        if (url.pathname.endsWith('/main.js')) return new Response(sources[name]);
++        if (url.pathname.endsWith('/package.json')) {
++          return new Response(
++            JSON.stringify({
++              name: `@example/${name}`,
++              version: '1.0.0',
++              devDependencies: { '@kinvolk/headlamp-plugin': '1.0.0' },
++            })
++          );
++        }
++        throw new Error(`Unexpected plugin fixture URL: ${url}`);
++      })
++    );
++    vi.stubGlobal('desktopApi', {
++      receive: (channel: string, callback: (value: object) => void) => {
++        if (channel === 'plugin-permission-secrets') callback({});
++      },
++      send: vi.fn(),
++      commandCapabilities: {
++        register: async () =>
++          plugins.map(({ name }, index) => ({
++            bundleName: name,
++            packageName: `@example/${name}`,
++            source: 'shipped',
++            capability: String.fromCharCode(97 + index).repeat(64),
++            clusterRegistrationProviders: [],
++            ...(name === 'provider' && { azureToken: 'provider' }),
++            ...(name === 'consumer' && { azureToken: 'consumer' }),
++          })),
++      },
++    });
++
++    await fetchAndExecutePlugins([], vi.fn(), vi.fn());
++
++    expect(probes.providerSetter).toBe('function');
++    expect(probes.consumerGetter).toBe('function');
++    expect(probes.otherSetter).toBe('undefined');
++    expect(probes.otherGetter).toBe('undefined');
++    await expect(probes.token).resolves.toBe('private');
++  });
++});
++
+ describe('beforePluginStartupDeadline', () => {
+   afterEach(() => {
+     vi.useRealTimers();
+diff --git a/frontend/src/plugin/index.ts b/frontend/src/plugin/index.ts
+index 2f18178..a28db46 100644
+--- a/frontend/src/plugin/index.ts
++++ b/frontend/src/plugin/index.ts
+@@ -53,6 +53,10 @@ import * as Utils from '../lib/util';
+ import { eventAction, HeadlampEventType } from '../redux/headlampEventSlice';
+ import store from '../redux/stores/store';
+ import * as stateless from '../stateless/index';
++import {
++  createPluginAzureTokenBridge,
++  getPluginAzureTokenArgValues,
++} from './azureToken';
+ import { getClusterProxyArgValues, isTrustedClusterProxyPlugin } from './clusterProxy';
+ import {
+   createPluginRunCommand,
+@@ -671,6 +675,7 @@ export async function fetchAndExecutePlugins(
+   const pluginRegisterCluster = window?.desktopApi?.registerCluster;
+   const pluginStartClusterProxy = window?.desktopApi?.startClusterProxy;
+   const pluginGitHubOAuthBridge = captureGitHubOAuthBridge(window?.desktopApi?.githubOAuth);
++  const pluginAzureTokenBridge = createPluginAzureTokenBridge();
+   const internalRunCommand = runCommand;
+   const PrivateFunction = Function;
+   const internalRunPlugin = runPlugin;
+@@ -769,6 +774,13 @@ export async function fetchAndExecutePlugins(
+           );
+           argumentNames.push(...gitHubOAuthArgs);
+           argumentValues.push(...gitHubOAuthValues);
++          const [azureTokenArgs, azureTokenValues] = getPluginAzureTokenArgValues(
++            commandCapabilities,
++            packageInfosToExecute[index],
++            pluginAzureTokenBridge
++          );
++          argumentNames.push(...azureTokenArgs);
++          argumentValues.push(...azureTokenValues);
+           const storageNamespace = secureStorageNamespaces[index];
+           const storageCapability = storageNamespace
+             ? secureStorageCapabilities[storageNamespace]
+-- 
+2.56.1
+

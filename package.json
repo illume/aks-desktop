@@ -347,6 +347,7 @@
         "environment": "development",
         "pluginLocation": "development",
         "githubOAuth": true,
+        "azureToken": "provider",
         "approvedCommands": [
           {
             "tool": "az",
@@ -521,6 +522,7 @@
         "environment": "production",
         "pluginLocation": "shipped",
         "githubOAuth": true,
+        "azureToken": "provider",
         "approvedCommands": [
           {
             "tool": "az",
@@ -690,6 +692,30 @@
             ]
           }
         ]
+      },
+      {
+        "environment": "development",
+        "pluginLocation": "development",
+        "plugins": [
+          {
+            "bundleName": "insights-plugin",
+            "packageName": "insights-plugin"
+          }
+        ],
+        "commands": [],
+        "azureToken": "consumer"
+      },
+      {
+        "environment": "production",
+        "pluginLocation": "shipped",
+        "plugins": [
+          {
+            "bundleName": "insights-plugin",
+            "packageName": "insights-plugin"
+          }
+        ],
+        "commands": [],
+        "azureToken": "consumer"
       },
       {
         "targets": [

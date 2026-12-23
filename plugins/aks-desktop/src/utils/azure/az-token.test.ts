@@ -14,9 +14,9 @@ import {
   azCliCredential,
   AzTokenError,
   createAzCliCredential,
-  exposeAzureAuthToPlugins,
   getAzToken,
   getSubscriptionCredential,
+  registerAzureTokenProvider,
 } from './az-token';
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -39,12 +39,14 @@ beforeEach(() => {
 });
 
 describe('plugin authentication bridge', () => {
-  test('exposes the existing Azure token function to plugins', () => {
-    exposeAzureAuthToPlugins();
+  test('registers the existing Azure token function with the private provider setter', () => {
+    const setTokenFunction = vi.fn();
 
-    const pluginWindow = window as any;
-    expect(pluginWindow.__getAzureToken).toBe(getAzToken);
-    expect(pluginWindow.__azureAuth).toBe(getAzToken);
+    registerAzureTokenProvider(setTokenFunction);
+
+    expect(setTokenFunction).toHaveBeenCalledExactlyOnceWith(getAzToken);
+    expect(window).not.toHaveProperty('__getAzureToken');
+    expect(window).not.toHaveProperty('__azureAuth');
   });
 });
 
