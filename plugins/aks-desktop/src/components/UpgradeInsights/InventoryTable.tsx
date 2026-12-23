@@ -160,7 +160,7 @@ export default function InventoryTable({ records, disabled, onSelect }: Inventor
           value={filter}
           disabled={disabled}
           onChange={event => setFilter(event.target.value)}
-          sx={{ minWidth: 200 }}
+          sx={{ minWidth: { xs: '100%', sm: 200 } }}
         >
           <MenuItem value="">{t('All readiness states')}</MenuItem>
           {counts.map(({ status }) => (
@@ -175,7 +175,7 @@ export default function InventoryTable({ records, disabled, onSelect }: Inventor
           value={category}
           disabled={disabled}
           onChange={event => setCategory(event.target.value)}
-          sx={{ minWidth: 180 }}
+          sx={{ minWidth: { xs: '100%', sm: 180 } }}
         >
           <MenuItem value="">{t('All issue categories')}</MenuItem>
           {categories.map(value => (
