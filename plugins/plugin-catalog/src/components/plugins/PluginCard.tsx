@@ -26,7 +26,7 @@ export function PluginCard(props: PluginCardProps) {
   return (
     <Box
       sx={{
-        width: { xs: '100%', sm: 'calc(50% - 16px)', md: 'calc(33.333% - 16px)' },
+        width: { xs: '100%', sm: 'calc(50% - 8px)', md: 'calc(33.333% - 10.667px)' },
         minWidth: 0,
         m: 0,
       }}
