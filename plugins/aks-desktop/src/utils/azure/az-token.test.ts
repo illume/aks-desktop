@@ -16,6 +16,7 @@ import {
   createAzCliCredential,
   getAzToken,
   getSubscriptionCredential,
+  registerAzureTokenProvider,
 } from './az-token';
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -35,6 +36,18 @@ function cliToken(token: string, expiresInSeconds = 3600, tenant = 't') {
 beforeEach(() => {
   mocks.execCommand.mockReset();
   azCliCredential.clearCache();
+});
+
+describe('plugin authentication bridge', () => {
+  test('registers the existing Azure token function with the private provider setter', () => {
+    const setTokenFunction = vi.fn();
+
+    registerAzureTokenProvider(setTokenFunction);
+
+    expect(setTokenFunction).toHaveBeenCalledExactlyOnceWith(getAzToken);
+    expect(window).not.toHaveProperty('__getAzureToken');
+    expect(window).not.toHaveProperty('__azureAuth');
+  });
 });
 
 describe('subscription credentials', () => {

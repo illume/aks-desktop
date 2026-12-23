@@ -13,3 +13,4 @@
 8519 source 8519-headlamp-upstream-cluster-delete-handler.patch
 8822 source 8822-headlamp-upstream-plugin-translation.patch
 8823 source 8823-headlamp-upstream-cluster-default-status.patch
+9000 source 9000-headlamp-aks-desktop-azure-token-bridge.patch

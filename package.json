@@ -347,6 +347,7 @@
         "environment": "development",
         "pluginLocation": "development",
         "githubOAuth": true,
+        "azureToken": "provider",
         "approvedCommands": [
           {
             "tool": "az",
@@ -521,6 +522,7 @@
         "environment": "production",
         "pluginLocation": "shipped",
         "githubOAuth": true,
+        "azureToken": "provider",
         "approvedCommands": [
           {
             "tool": "az",
@@ -690,6 +692,30 @@
             ]
           }
         ]
+      },
+      {
+        "environment": "development",
+        "pluginLocation": "development",
+        "plugins": [
+          {
+            "bundleName": "insights-plugin",
+            "packageName": "insights-plugin"
+          }
+        ],
+        "commands": [],
+        "azureToken": "consumer"
+      },
+      {
+        "environment": "production",
+        "pluginLocation": "shipped",
+        "plugins": [
+          {
+            "bundleName": "insights-plugin",
+            "packageName": "insights-plugin"
+          }
+        ],
+        "commands": [],
+        "azureToken": "consumer"
       },
       {
         "targets": [
@@ -999,7 +1025,7 @@
   },
   "headlampPatch": {
     "path": "patches/headlamp-source@0.0.0-main.7ce01fce.patch",
-    "integrity": "sha512-uDwoUPrcRNjaY2uh82wNnYjFBZ1svMZxVCNPZjpbaFSpvd6LzLEygz9bjgqQVmCB3MsXD9PS0aF5vMmmhlBDGg=="
+    "integrity": "sha512-6TRaNcm9E/MhG2a4E0q408Nr1nO8APvl7v6aNIBACJ0cJNBJRahfvlMM6eT1qdJoH2+rlF7ujzfCao09a9Slbg=="
   },
   "lint-staged": {
     "plugins/aks-desktop/**/*.{js,jsx,ts,tsx}": [

@@ -56,6 +56,7 @@ import { setConsentPredicate, setTelemetryEnabled } from './telemetry';
 import { registerReduxCallback } from './telemetry/setup';
 import type { ProjectDefinition } from './types/project';
 import { getLoginStatus } from './utils/azure/az-auth';
+import { registerAzureTokenProvider } from './utils/azure/az-token';
 import { AZURE_ACCOUNT_POLL_INTERVAL_MS } from './utils/constants/timing';
 import {
   isAksProject,
@@ -91,6 +92,9 @@ function ConfigurePipelineHeaderAction(
 if (Headlamp.isRunningAsApp()) {
   registerUpgradeInsights();
   setTelemetryEnabled(isTelemetryEnabled());
+  if (typeof setAzTokenFunction !== 'undefined') {
+    registerAzureTokenProvider(setAzTokenFunction);
+  }
 
   // Give direct producers the same live predicate the Redux bridge gets, so
   // opting out stops them on the config store write rather than waiting for

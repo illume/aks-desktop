@@ -238,3 +238,10 @@ if (typeof window !== 'undefined') {
 export function getAzToken(scope = ARM_SCOPE, options?: GetTokenOptions): Promise<AccessToken> {
   return azCliCredential.getToken(scope, options);
 }
+
+/** Registers the existing Azure token function with Headlamp's private plugin bridge. */
+export function registerAzureTokenProvider(
+  setTokenFunction: (func: typeof getAzToken) => void
+): void {
+  setTokenFunction(getAzToken);
+}
