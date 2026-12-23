@@ -270,8 +270,8 @@ export function PurePluginList({
           <TextField
             key="search"
             sx={{
-              width: { xs: '100%', sm: '20vw' },
-              minWidth: { sm: 240 },
+              width: { xs: '100%', md: '20vw' },
+              minWidth: { md: 240 },
               maxWidth: { sm: 400 },
               margin: { xs: 0, sm: '0 1rem' },
             }}
