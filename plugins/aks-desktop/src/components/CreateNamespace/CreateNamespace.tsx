@@ -471,7 +471,7 @@ function CreateNamespaceContent() {
                       {t('Enter a name for your first application to get started with deployment.')}
                     </Typography>
                   </Box>
-                  <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center' }}>
+                  <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', flexWrap: 'wrap' }}>
                     <Button
                       variant="outlined"
                       onClick={() => {

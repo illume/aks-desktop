@@ -153,7 +153,7 @@ export default function InventoryTable({ records, disabled, onSelect }: Inventor
           />
         ))}
       </Stack>
-      <Stack direction="row" spacing={2} flexWrap="wrap">
+      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
         <TextField
           select
           label={t('Readiness on current page')}
