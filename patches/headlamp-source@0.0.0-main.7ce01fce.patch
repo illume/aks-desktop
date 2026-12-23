@@ -11576,7 +11576,7 @@ index 0000000000000000000000000000000000000000..22d133b782d49cbc0cf8ec6e5412b2a8
 +  return [['pluginGitHubOAuth'], [createPluginGitHubOAuth(capability.capability, bridge)]];
 +}
 diff --git a/source/frontend/src/plugin/index.test.ts b/source/frontend/src/plugin/index.test.ts
-index 9bc782bbcf2cac77169372edf474e149d462628b..837952223a7d7abab862dd57f2ef754efbe67046 100644
+index 9bc782bbcf2cac77169372edf474e149d462628b..b5c99c4cf7474cf915680a031f741b228d7d811b 100644
 --- a/source/frontend/src/plugin/index.test.ts
 +++ b/source/frontend/src/plugin/index.test.ts
 @@ -14,7 +14,184 @@
@@ -11687,7 +11687,7 @@ index 9bc782bbcf2cac77169372edf474e149d462628b..837952223a7d7abab862dd57f2ef754e
 +  it('injects a provider setter and consumer getter only for exact grants', async () => {
 +    const probes: Record<string, unknown> = {};
 +    vi.stubGlobal('azureTokenLoaderProbes', probes);
-+    const plugins = ['provider', 'consumer', 'other'].map(name => ({
++    const plugins = ['consumer', 'provider', 'other'].map(name => ({
 +      name,
 +      source: 'shipped',
 +      type: 'shipped',
@@ -11766,7 +11766,7 @@ index 9bc782bbcf2cac77169372edf474e149d462628b..837952223a7d7abab862dd57f2ef754e
  describe('beforePluginStartupDeadline', () => {
    afterEach(() => {
 diff --git a/source/frontend/src/plugin/index.ts b/source/frontend/src/plugin/index.ts
-index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6bffdebc00 100644
+index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..b64064f9a3a52bb74bccdc40181c949037cde8a8 100644
 --- a/source/frontend/src/plugin/index.ts
 +++ b/source/frontend/src/plugin/index.ts
 @@ -53,6 +53,8 @@ import * as Utils from '../lib/util';
@@ -11946,7 +11946,17 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6b
            const storageNamespace = secureStorageNamespaces[index];
            const storageCapability = storageNamespace
              ? secureStorageCapabilities[storageNamespace]
-@@ -771,7 +805,9 @@ export async function fetchAndExecutePlugins(
+@@ -764,6 +798,9 @@ export async function fetchAndExecutePlugins(
+ 
+   // put the ones with args and values at the start
+   infoForRunningPlugins.sort((a, b) => {
++    const aProvidesAzureToken = a[5].includes('setAzTokenFunction');
++    const bProvidesAzureToken = b[5].includes('setAzTokenFunction');
++    if (aProvidesAzureToken !== bProvidesAzureToken) return aProvidesAzureToken ? -1 : 1;
+     const aHasArgs = a[5].length > 0 && a[6].length > 0;
+     const bHasArgs = b[5].length > 0 && b[6].length > 0;
+     if (aHasArgs && !bHasArgs) return -1;
+@@ -771,7 +808,9 @@ export async function fetchAndExecutePlugins(
      return 0;
    });
  
@@ -11957,7 +11967,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6b
  
    // Initialize plugin i18n after plugins are loaded
    await initializePluginsI18n(packageInfos, pluginPaths, deadline);
-@@ -780,13 +816,24 @@ export async function fetchAndExecutePlugins(
+@@ -780,13 +819,24 @@ export async function fetchAndExecutePlugins(
  }
  
  /**
@@ -11983,7 +11993,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6b
    for (let i = 0; i < packageInfos.length; i++) {
      const packageInfo = packageInfos[i];
      const pluginPath = pluginPaths[i];
-@@ -796,11 +843,6 @@ async function initializePluginsI18n(
+@@ -796,11 +846,6 @@ async function initializePluginsI18n(
        deadline
      );
    }
@@ -11995,7 +12005,7 @@ index fe3e1166aa7e7952c4951ae661787bcb4fdc9e5f..170dc023a80cc54a402dbcf6c5932b6b
  }
  
  /**
-@@ -848,11 +890,11 @@ async function afterPluginsRun(
+@@ -848,11 +893,11 @@ async function afterPluginsRun(
   *
   * @returns promise with permissions secrets like { 'runCmd-minikube': 1235555 }
   */

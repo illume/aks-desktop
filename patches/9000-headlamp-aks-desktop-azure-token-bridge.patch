@@ -1,6 +1,6 @@
-From e57ceb15f00d8d9efb03c09e2831f55f2ad13474 Mon Sep 17 00:00:00 2001
+From 2f74676c65e948532700ffa447fa6c7f7d176907 Mon Sep 17 00:00:00 2001
 From: Copilot <copilot@github.com>
-Date: Wed, 23 Dec 2026 00:55:02 +0000
+Date: Wed, 23 Dec 2026 01:01:39 +0000
 Subject: [PATCH] Inject scoped Azure token functions into plugins
 
 ---
@@ -14,8 +14,8 @@ Subject: [PATCH] Inject scoped Azure token functions into plugins
  frontend/src/plugin/azureToken.ts             | 81 ++++++++++++++++
  frontend/src/plugin/commandCapabilities.ts    |  2 +
  frontend/src/plugin/index.test.ts             | 84 +++++++++++++++++
- frontend/src/plugin/index.ts                  |  9 ++
- 11 files changed, 368 insertions(+), 1 deletion(-)
+ frontend/src/plugin/index.ts                  | 12 +++
+ 11 files changed, 371 insertions(+), 1 deletion(-)
  create mode 100644 frontend/src/plugin/azureToken.test.ts
  create mode 100644 frontend/src/plugin/azureToken.ts
 
@@ -441,7 +441,7 @@ index b5eeb5b36..8d836720b 100644
  
  interface PluginCommandCapabilitiesBridge {
 diff --git a/frontend/src/plugin/index.test.ts b/frontend/src/plugin/index.test.ts
-index 8229d4c8d..837952223 100644
+index 8229d4c8d..b5c99c4cf 100644
 --- a/frontend/src/plugin/index.test.ts
 +++ b/frontend/src/plugin/index.test.ts
 @@ -109,6 +109,90 @@ describe('private GitHub OAuth loader injection', () => {
@@ -456,7 +456,7 @@ index 8229d4c8d..837952223 100644
 +  it('injects a provider setter and consumer getter only for exact grants', async () => {
 +    const probes: Record<string, unknown> = {};
 +    vi.stubGlobal('azureTokenLoaderProbes', probes);
-+    const plugins = ['provider', 'consumer', 'other'].map(name => ({
++    const plugins = ['consumer', 'provider', 'other'].map(name => ({
 +      name,
 +      source: 'shipped',
 +      type: 'shipped',
@@ -536,7 +536,7 @@ index 8229d4c8d..837952223 100644
    afterEach(() => {
      vi.useRealTimers();
 diff --git a/frontend/src/plugin/index.ts b/frontend/src/plugin/index.ts
-index 2f181782b..170dc023a 100644
+index 2f181782b..b64064f9a 100644
 --- a/frontend/src/plugin/index.ts
 +++ b/frontend/src/plugin/index.ts
 @@ -53,6 +53,7 @@ import * as Utils from '../lib/util';
@@ -569,6 +569,16 @@ index 2f181782b..170dc023a 100644
            const storageNamespace = secureStorageNamespaces[index];
            const storageCapability = storageNamespace
              ? secureStorageCapabilities[storageNamespace]
+@@ -789,6 +798,9 @@ export async function fetchAndExecutePlugins(
+ 
+   // put the ones with args and values at the start
+   infoForRunningPlugins.sort((a, b) => {
++    const aProvidesAzureToken = a[5].includes('setAzTokenFunction');
++    const bProvidesAzureToken = b[5].includes('setAzTokenFunction');
++    if (aProvidesAzureToken !== bProvidesAzureToken) return aProvidesAzureToken ? -1 : 1;
+     const aHasArgs = a[5].length > 0 && a[6].length > 0;
+     const bHasArgs = b[5].length > 0 && b[6].length > 0;
+     if (aHasArgs && !bHasArgs) return -1;
 -- 
 2.56.1
 
