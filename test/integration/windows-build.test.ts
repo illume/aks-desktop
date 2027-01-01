@@ -72,7 +72,7 @@ test('Windows builds cache installed plugin trees separately by architecture and
   assert.match(sharedCache, /hashFiles\('package\.json', '\.npmrc', '\.config\/npm\/package\*\.json', 'build\/install-dependencies\.ts'/);
   assert.ok(sharedCache.includes(`'${CACHE_ACTION}/action.yml'`));
   assert.ok(sharedCache.includes("'packages/headlamp-source/src/lib/bundle-plugins.ts'"));
-  for (const plugin of ['aks-desktop', 'aks-desktop-theme', 'plugin-catalog']) {
+  for (const plugin of ['aks-desktop', 'aks-desktop-theme']) {
     assert.ok(sharedCache.includes(`'plugins/${plugin}/.npmrc'`));
     assert.ok(sharedCache.includes(`'plugins/${plugin}/package*.json'`));
     assert.ok(sharedCache.includes(`plugins/${plugin}/node_modules`));
@@ -80,7 +80,7 @@ test('Windows builds cache installed plugin trees separately by architecture and
   assert.doesNotMatch(action, /insights-plugin|plugins\/\*\//);
   assert.doesNotMatch(sharedCache, /restore-keys:/);
   const reuse = workflowStep(action, 'Enable verified plugin dependency reuse');
-  assert.match(reuse, /HEADLAMP_REUSE_PLUGIN_DEPENDENCIES=aks-desktop,aks-desktop-theme,plugin-catalog/);
+  assert.match(reuse, /HEADLAMP_REUSE_PLUGIN_DEPENDENCIES=aks-desktop,aks-desktop-theme'/);
   assert.match(reuse, />> "\$GITHUB_ENV"/);
 
   for (const name of ['ci.yml', 'build-app-win.yml']) {
@@ -111,7 +111,7 @@ test('unconfirmed Windows plugin cache restores discard partial trees before reu
   );
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'partial plugin cache-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const plugins = ['aks-desktop', 'aks-desktop-theme', 'plugin-catalog'];
+  const plugins = ['aks-desktop', 'aks-desktop-theme'];
   const env = { HEADLAMP_REUSE_PLUGIN_DEPENDENCIES: plugins.join(',') };
   for (const plugin of plugins) {
     const directory = path.join(root, 'plugins', plugin);
@@ -171,6 +171,8 @@ test('Windows restores Headlamp after root npm ci and saves verified trees befor
     'Restore Headlamp dependencies',
     'Discard unconfirmed Headlamp dependencies',
     'Install Headlamp dependencies',
+    'Probe Headlamp dependency snapshot',
+    'Recover Headlamp dependencies after failed probe',
     'Verify Headlamp dependency snapshot',
     'Save Headlamp dependencies',
   ];
@@ -193,16 +195,27 @@ test('Windows restores Headlamp after root npm ci and saves verified trees befor
   assert.match(steps[1], /path: \$\{\{ steps\.cache-inputs\.outputs\.paths \}\}/);
   const cacheId = steps[1].match(/\bid: ([\w-]+)/)?.[1];
   assert.ok(cacheId);
-  for (const conditional of [steps[2], steps[5]]) {
+  for (const conditional of [steps[2], steps[7]]) {
     assert.ok(conditional.includes(`if: steps.${cacheId}.outputs.cache-hit != 'true'`));
   }
   assert.match(steps[2], /run: npm run headlamp:install -- --discard-cache/);
   assert.match(steps[3], /HEADLAMP_REUSE_DESKTOP_DEPENDENCIES: 'true'/);
   assert.match(steps[3], /run: npm run headlamp:install\s*$/);
+  assert.match(steps[4], /\bid: ([\w-]+)/);
+  assert.match(steps[4], /continue-on-error: true/);
   assert.match(steps[4], /run: npm run headlamp:install -- --verify-cache/);
-  assert.match(steps[5], /uses: actions\/cache\/save@[a-f0-9]{40}/);
-  assert.match(steps[5], /key: \$\{\{ steps\.cache-inputs\.outputs\.key \}\}/);
-  assert.match(steps[5], /path: \$\{\{ steps\.cache-inputs\.outputs\.paths \}\}/);
+  const probeId = steps[4].match(/\bid: ([\w-]+)/)?.[1];
+  assert.ok(probeId);
+  assert.ok(steps[5].includes(`if: steps.${probeId}.outcome == 'failure'`));
+  assert.match(steps[5], /HEADLAMP_REUSE_DESKTOP_DEPENDENCIES: 'true'/);
+  assert.match(
+    steps[5],
+    /npm run headlamp:install -- --discard-cache\r?\n\s+npm run headlamp:install\s*$/
+  );
+  assert.match(steps[6], /run: npm run headlamp:install -- --verify-cache/);
+  assert.match(steps[7], /uses: actions\/cache\/save@[a-f0-9]{40}/);
+  assert.match(steps[7], /key: \$\{\{ steps\.cache-inputs\.outputs\.key \}\}/);
+  assert.match(steps[7], /path: \$\{\{ steps\.cache-inputs\.outputs\.paths \}\}/);
   assert.doesNotMatch(action, /restore-keys:/);
   for (let index = 1; index < steps.length; index++) {
     assert.ok(action.indexOf(steps[index - 1]) < action.indexOf(steps[index]));

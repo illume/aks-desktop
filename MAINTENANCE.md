@@ -18,9 +18,20 @@ npm install --prefix .config/npm --package-lock-only --ignore-scripts --no-audit
 node --test build/windows-ci.test.cjs
 ```
 
-Knip is pinned to `6.45.1` because the 1ES npm mirror does not currently provide
-`6.46.x`. Before updating the pin, verify that the new version's tarball downloads
-from both npmjs and `https://packagefeedproxy.microsoft.io/npm/`.
+## npm mirror
+
+Release builds install packages through `https://packagefeedproxy.microsoft.io/npm/`,
+which gets new versions about a week after npmjs. If a lockfile has a version the
+mirror doesn't, release builds fail with a 404. PR checks install from npmjs, so
+they don't catch this.
+
+Dependabot waits 10 days before proposing routine npm updates. Its security updates
+don't wait. Before merging one, or updating a package yourself, check that each new
+version downloads from the mirror. For example, for `tar` 8.1.12:
+
+```bash
+curl -sfL -o /dev/null https://packagefeedproxy.microsoft.io/npm/tar/-/tar-8.1.12.tgz && echo available
+```
 
 ## Windows installer ASLR
 
@@ -70,39 +81,41 @@ maintain. npm combines them into the tracked
 
 ### Carried patches
 
-The current stack is rebased onto Headlamp main at
-`7ce01fceac891f6dba09420cb102ad6ba7ecc519`:
+The current stack is pinned to Headlamp main, including merged PR #7505, at
+`fe28ef0da8e58a89d9f91e9b9389ad13c1e532f2`:
 
 | Patch | Upstream source | Carried revision |
 | --- | --- | --- |
-| `0080` | AKS Desktop compatibility marker | Downstream-only; context rebased for series order |
-| `5681` | [Cluster status fall-through, PR #5681](https://github.com/kubernetes-sigs/headlamp/pull/5681) | `e989736c5ad1441592c9a74e1d55260eeafa13da` (merged upstream in `b49841fcbffec19e84ea4a6e782cccc0c96036f8`, after the pin; test store seeded from `initialState` and unused `useMemo` import dropped to fit the pin) |
-| `7505` | [Cluster pre-open hooks and proxy lifecycle, PR #7505](https://github.com/kubernetes-sigs/headlamp/pull/7505) | `0df913771474f27a00552cc55951612d70ac072f` (rebased carried range, including upstream quit fix `d28a80377719e35b232eee7ba91aebbe08b21f49`) |
-| `7605` | [Activity resize guard from Headlamp PR #7605](https://github.com/kubernetes-sigs/headlamp/pull/7605) | `02b96b773e3b8453ea4961f286acb269751f82a9` only |
-| `7683` | [Legacy GitHub token migration, PR #7683](https://github.com/kubernetes-sigs/headlamp/pull/7683) | `1a60fa08ae7651b898a243280f3742d769255134` |
-| `8147` | [Private GitHub browser OAuth, PR #8147](https://github.com/kubernetes-sigs/headlamp/pull/8147) | `1146185af190ec0d0426f81f06f5d664bc8d1c3d` |
-| `8329` | [Activity renderer test timer isolation, kubernetes-sigs/headlamp#8329](https://github.com/kubernetes-sigs/headlamp/pull/8329) | `6f0a49b49cd701b10408e19c8c5d820636e6e8f5` |
-| `8518` | [Kubeconfig null contexts, PR #8518](https://github.com/kubernetes-sigs/headlamp/pull/8518) | `946c24c7b0541c1ddabb1691e58a9c07ee87d99d` (merged upstream in `1cd5ad766eae562129942927e9e252aea3ae2a9c`, after the pin) |
-| `8519` | [Plugin cluster delete handler, PR #8519](https://github.com/kubernetes-sigs/headlamp/pull/8519) | `ad4ef506e0762f892153f53fedb01cd5922fbbc5` (rebased onto `7505`, which keeps the built-in Delete beside plugin menu items) |
-| `8822` | [Plugin translation for non-React code, PR #8822](https://github.com/kubernetes-sigs/headlamp/pull/8822) | `e3008e0a2f6ed75a974258e986eebf33d6282b46` (merged upstream in `14eeffdf0bf7db84551565c43883d69fbd89f758`, after the pin; docs, example plugin and `headlamp-plugin` package hunks dropped; `pluginLib` snapshot adapted) |
-| `8823` | [Cluster status `defaultStatus`, PR #8823](https://github.com/kubernetes-sigs/headlamp/pull/8823) | `37134ee859254424d55e00d81c0150a2283b4933` (merged upstream in `656479b62951279e48ec0a4ec7bf3dafe7f10627`, after the pin; adapted on top of `5681`; generated API docs and registry JSDoc dropped) |
+| `9967` | [Product release repository, PR #9967](https://github.com/kubernetes-sigs/headlamp/pull/9967) | Lets a product check its own GitHub releases; locale hunks are adapted to the pin, which predates the sorted catalogs |
+| `9971` | [Command events after the window closes, PR #9971](https://github.com/kubernetes-sigs/headlamp/pull/9971) | Stops commands that outlive the window from blocking quit with an error dialog |
+| `9972` | [Disabled-plugin theme fallback, PR #9972](https://github.com/kubernetes-sigs/headlamp/pull/9972) | Prevents a cached theme from surviving after its plugin is disabled |
+| `9973` | [Desktop coverage declarations, PR #9973](https://github.com/kubernetes-sigs/headlamp/pull/9973) | Keeps the isolated desktop `tsc` check explicit about the CommonJS helper API |
+| `9975` | [Pluginctl install isolation, PR #9975](https://github.com/kubernetes-sigs/headlamp/pull/9975) | Prevents a hoisted parent TypeScript from building the local file dependency |
+| `10010` | [Chinese plugin locales, PR #10010](https://github.com/kubernetes-sigs/headlamp/pull/10010) | Loads `zh-Hans` and `zh-Hant` plugin translations when the app is set to Chinese |
+| `1832` | [AI Assistant product identity, PR #1832](https://github.com/headlamp-k8s/plugins/pull/1832) | Temporary legacy host marker for the currently released AI Assistant; remove after that PR ships and use the Headlamp product identity API |
+| `9978` | [Named private plugin capabilities, PR #9978](https://github.com/kubernetes-sigs/headlamp/pull/9978) | Upstream `2539cc0101fc0836c15bace465d67eb779800110`, rebased as the first mailbox commit. The second commit is AKS Desktop's private Azure implementation. When the pin includes the upstream grant, retain and rebase the product commit. |
 
-Patches `0072` (PR #7958), `7685`, `7712`, `7726`, `7727`, `7731`, `7744`, and
-`7746` are included in this pin and no longer carried. Keep each numbered
+The former carried patches `5681`, `7505`, `7605`, `7683`, `8025`, `8095`,
+`8147`, `8265`, `8329`, `8354`, `8518`, `8519`, `8822`, and `8823` are included
+in this pin and no longer carried. Keep each numbered
 patch refresh or removal in its own commit, followed by the source pin,
 generated aggregate, metadata, and integration-test updates.
 
-The `7505` patch replaces the legacy `0071` filename. It retains the existing
-carried range and adds only the upstream quit-ordering follow-up, not unrelated
-later changes from that PR. Its context is rebased after the downstream-only
-`0080` marker to preserve numeric series order.
-The follow-up resumes quit on a new event-loop turn after cleanup.
-Keep this ordering when refreshing the patch: an immediately resolved cleanup
-must not re-enter Electron's original prevented `before-quit` dispatch.
+PR #7505 is now included in the pinned Headlamp main source rather than carried
+as a patch. Refresh the main pin as needed. The remaining patches track the
+Headlamp PRs above and cover update checks, command events, host compatibility,
+app build/typecheck support, install isolation, theme behavior, and plugin
+translations. Remove each patch after its upstream PR merges and the pinned
+source advances past that merge.
 
-Patch `7605` carries only the missing-window guard for delayed activity resize
-callbacks, not the resource-map feature from that PR. It prevents callbacks that
-outlive a frontend test window from throwing during teardown.
+Do not assign local pseudo-numbers to Headlamp changes. Open an upstream
+Headlamp PR first, name the carried file after that PR number, and list the PR
+in the consuming change so reviewers can follow its merge state. The consuming
+PR description must link every carried Headlamp PR.
+Export the carried file from the upstream PR commit range so its regression
+tests and commit metadata travel with the product change.
+The temporary legacy marker is tracked by the AI Assistant plugin PR that
+removes the need for the marker; it is not proposed as a Headlamp API.
 
 ### Update the Headlamp commit
 
@@ -431,11 +444,11 @@ produces translated files into `Localize/locales/{lang}/`. The
 `Localize/LocProject.json` file configures this pipeline.
 
 The covered sources are the installed Headlamp frontend,
-`plugins/aks-desktop/`, `plugins/aks-desktop-theme/`, `plugins/plugin-catalog/`, the staged `ai-assistant`
-release, and the external `keda`, `cert-manager`, and `prometheus` plugins.
+`plugins/aks-desktop/`, `plugins/aks-desktop-theme/`, the staged `ai-assistant` and `plugin-catalog`
+releases, and the external `keda`, `cert-manager`, and `prometheus` plugins.
 
-AI Assistant is staged from the pinned GitHub release before collection, and
-AKS-managed translations are overlaid onto that release before packaging.
+AI Assistant and Plugin Catalog are staged from their pinned GitHub releases before collection, and
+AKS-managed translations are overlaid onto those releases before packaging.
 Other external plugins live in the separate Headlamp plugins repository,
 expected as a sibling checkout at `../plugins`. Override the location with the
 `HEADLAMP_PLUGINS_DIR` environment variable. Missing external sources are

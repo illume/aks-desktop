@@ -1,4 +1,5 @@
 import { getClusterSettings, setClusterSettings } from '../shared/clusterSettings';
+import { withVerifiedCliCapabilityAccess } from './az-cli-core';
 import { type ConnectedClusterSummary, getClusters, getConnectedClusters } from './az-clusters';
 import { getSubscriptions as getAzSubscriptions } from './az-subscriptions';
 import { getClusterRegistrationCapability } from './clusterRegistrationCapability';
@@ -30,6 +31,10 @@ export interface AKSCluster {
    * (`'Connected'` when online). Undefined for managed AKS clusters.
    */
   connectivityStatus?: string;
+  /** Whether the API server is private; `undefined` when discovery did not say. */
+  isPrivate?: boolean;
+  /** Private API server FQDN, when discovery returned one. */
+  privateFqdn?: string;
 }
 
 /** Tail promise used to serialize native kubeconfig updates. */
@@ -123,21 +128,27 @@ function scopeIsKnown(
  * @param clusterName - Kubeconfig cluster name whose settings are updated.
  * @param subscriptionId - Azure subscription containing the cluster.
  * @param resourceGroup - Azure resource group containing the cluster.
+ * @param privateApiServer - Whether the API server is private; `undefined` keeps a fact only for the same Azure scope.
  * @returns Nothing.
  */
 function persistRegistrationScope(
   clusterName: string,
   subscriptionId: string,
-  resourceGroup: string
+  resourceGroup: string,
+  privateApiServer?: boolean
 ): void {
   // This is a managed registration, so delete any stale Arc-only markers left under this name.
   const settings = getClusterSettings(clusterName);
   delete settings.clusterType;
   delete settings.subscriptionId;
   delete settings.resourceGroup;
+  if (!scopeMatches(settings.azureRegistration, subscriptionId, resourceGroup)) {
+    delete settings.privateApiServer;
+  }
   setClusterSettings(clusterName, {
     ...settings,
     azureRegistration: { subscriptionId, resourceGroup },
+    ...(privateApiServer === undefined ? {} : { privateApiServer }),
   });
 }
 
@@ -236,6 +247,8 @@ export async function getAKSClusters(subscriptionId: string): Promise<{
         isAzureRBACEnabled: cluster.aadProfile?.enableAzureRbac === true,
         clusterType: (cluster.clusterType as ClusterType) || 'aks',
         connectivityStatus: cluster.connectivityStatus,
+        isPrivate: typeof cluster.isPrivate === 'boolean' ? cluster.isPrivate : undefined,
+        privateFqdn: cluster.privateFqdn || undefined,
       })),
     };
   } catch (error) {
@@ -259,6 +272,7 @@ export async function getAKSClusters(subscriptionId: string): Promise<{
  * @param clusterName - AKS cluster to register.
  * @param managedNamespace - Optional managed namespace name to use for scoped credentials
  * @param clusterAlreadyRegistered - Whether Headlamp currently has this cluster name active.
+ * @param privateApiServer - Whether discovery found a private API server; `undefined` if unknown.
  * @returns The native registration result after earlier registrations finish.
  */
 export async function registerAKSCluster(
@@ -266,7 +280,8 @@ export async function registerAKSCluster(
   resourceGroup: string,
   clusterName: string,
   managedNamespace?: string,
-  clusterAlreadyRegistered = false
+  clusterAlreadyRegistered = false,
+  privateApiServer?: boolean
 ): Promise<{
   success: boolean;
   message: string;
@@ -320,7 +335,7 @@ export async function registerAKSCluster(
   try {
     if (reservation.registered) {
       try {
-        persistRegistrationScope(clusterName, subscriptionId, resourceGroup);
+        persistRegistrationScope(clusterName, subscriptionId, resourceGroup, privateApiServer);
         return {
           success: true,
           message: `Cluster '${clusterName}' is already registered from this Azure scope.`,
@@ -345,15 +360,25 @@ export async function registerAKSCluster(
         message: 'Desktop API not available. This feature is only available in desktop mode.',
       };
     }
+    const registration = await withVerifiedCliCapabilityAccess(subscriptionId, () =>
+      registerCluster('azure', {
+        subscriptionId,
+        resourceGroup,
+        clusterName,
+        isAzureRBACEnabled: false,
+        managedNamespace,
+        clusterType: 'aks',
+      })
+    );
+    if (!registration.verified) {
+      return {
+        success: false,
+        message:
+          'Azure CLI must be signed in with the same account, tenant, cloud, and subscription before registering a cluster.',
+      };
+    }
 
-    const result: unknown = await registerCluster('azure', {
-      subscriptionId,
-      resourceGroup,
-      clusterName,
-      isAzureRBACEnabled: false,
-      managedNamespace,
-      clusterType: 'aks',
-    });
+    const result: unknown = registration.value;
 
     if (
       typeof result !== 'object' ||
@@ -373,7 +398,7 @@ export async function registerAKSCluster(
     if (registrationResult.success) {
       reservation.registered = true;
       try {
-        persistRegistrationScope(clusterName, subscriptionId, resourceGroup);
+        persistRegistrationScope(clusterName, subscriptionId, resourceGroup, privateApiServer);
       } catch (error) {
         console.warn('[AKS] Failed to persist cluster registration scope:', error);
         return registrationScopePersistenceFailure(clusterName);

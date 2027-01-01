@@ -5,10 +5,24 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 // Mock the K8s API. These are declared with vi.hoisted so the vi.mock factory
 // (hoisted above imports) can safely reference them.
-const { mockGet, mockPut, mockPost } = vi.hoisted(() => ({
+const {
+  mockGet,
+  mockPut,
+  mockPost,
+  mockFactory,
+  mockChildPost,
+  mockChildPut,
+  mockKubernetesPost,
+  mockKubernetesPut,
+} = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockPut: vi.fn(),
   mockPost: vi.fn(),
+  mockFactory: vi.fn(),
+  mockChildPost: vi.fn(),
+  mockChildPut: vi.fn(),
+  mockKubernetesPost: vi.fn(),
+  mockKubernetesPut: vi.fn(),
 }));
 
 vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
@@ -25,17 +39,15 @@ vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
   },
 }));
 
-// applyNamespaceManifest creates the Namespace with create-only semantics and
-// applies the namespaced children with the generic apply() helper.
-const mockApply = vi.hoisted(() => vi.fn());
 vi.mock('@kinvolk/headlamp-plugin/lib/ApiProxy', () => ({
-  apply: (...args: any[]) => mockApply(...args),
+  apiFactoryWithNamespace: (...args: any[]) => mockFactory(...args),
+  post: (...args: any[]) => mockKubernetesPost(...args),
+  put: (...args: any[]) => mockKubernetesPut(...args),
 }));
 
-// Mock the Azure CLI
-const mockRunCommandAsync = vi.fn();
-vi.mock('../azure/az-cli-core', () => ({
-  runCommandAsync: (...args: any[]) => mockRunCommandAsync(...args),
+const mockUpdateManagedNamespace = vi.hoisted(() => vi.fn());
+vi.mock('../azure/az-namespaces', () => ({
+  updateManagedNamespace: mockUpdateManagedNamespace,
 }));
 
 import {
@@ -125,8 +137,15 @@ describe('fetchNamespaceData', () => {
 
 describe('applyNamespaceManifest', () => {
   beforeEach(() => {
-    mockApply.mockReset();
     mockPost.mockReset();
+    mockFactory.mockReset().mockReturnValue({
+      post: (...args: any[]) => mockChildPost(...args),
+      put: (...args: any[]) => mockChildPut(...args),
+    });
+    mockChildPost.mockReset();
+    mockChildPut.mockReset();
+    mockKubernetesPost.mockReset();
+    mockKubernetesPut.mockReset();
   });
 
   const baseOptions = {
@@ -146,38 +165,143 @@ describe('applyNamespaceManifest', () => {
   test('creates the Namespace create-only, then applies its children', async () => {
     // `apply` is create-or-update, which would adopt someone else's namespace and
     // stamp it with this project's labels if the wizard's pre-check lost a race.
-    mockPost.mockResolvedValue({});
-    mockApply.mockResolvedValue({});
+    mockKubernetesPost.mockResolvedValue({});
 
     const result = await applyNamespaceManifest('arc-cluster', baseOptions);
 
     expect(result).toEqual({ success: true });
-    expect(mockPost).toHaveBeenCalledTimes(1);
-    expect(mockPost.mock.calls[0][0].kind).toBe('Namespace');
-    expect(mockPost.mock.calls[0][2]).toBe('arc-cluster');
+    expect(mockKubernetesPost).toHaveBeenCalledTimes(4);
+    expect(mockKubernetesPost.mock.calls[0][1].kind).toBe('Namespace');
+    expect(mockKubernetesPost.mock.calls[0][3]).toMatchObject({
+      cluster: 'arc-cluster',
+      signal: expect.any(AbortSignal),
+    });
 
-    const appliedKinds = mockApply.mock.calls.map(call => call[0].kind);
+    const appliedKinds = mockKubernetesPost.mock.calls.slice(1).map(call => call[1].kind);
     expect(appliedKinds).toEqual(['ResourceQuota', 'NetworkPolicy', 'RoleBinding']);
-    for (const call of mockApply.mock.calls) {
-      expect(call[1]).toBe('arc-cluster');
+    expect(mockKubernetesPost.mock.calls.slice(1).map(call => call[0])).toEqual([
+      '/api/v1/namespaces/my-project/resourcequotas',
+      '/apis/networking.k8s.io/v1/namespaces/my-project/networkpolicies',
+      '/apis/rbac.authorization.k8s.io/v1/namespaces/my-project/rolebindings',
+    ]);
+    for (const call of mockKubernetesPost.mock.calls) {
+      expect(call[3]).toMatchObject({
+        cluster: 'arc-cluster',
+        signal: expect.any(AbortSignal),
+      });
     }
   });
 
+  test('does not apply stale RoleBindings after cancellation during namespace creation', async () => {
+    const controller = new AbortController();
+    mockKubernetesPost.mockImplementationOnce(async () => {
+      controller.abort(new Error('Selected tenant changed'));
+      return {};
+    });
+
+    const result = await applyNamespaceManifest('arc-cluster', {
+      ...baseOptions,
+      signal: controller.signal,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Selected tenant changed');
+    expect(mockKubernetesPost).toHaveBeenCalledTimes(1);
+    expect(mockKubernetesPut).not.toHaveBeenCalled();
+  });
+
+  test('clears the timeout when cancellation is already pending', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    controller.abort(new Error('Selected tenant changed'));
+
+    const result = await applyNamespaceManifest('arc-cluster', {
+      ...baseOptions,
+      signal: controller.signal,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Selected tenant changed');
+    expect(mockKubernetesPost).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  test('times out a Kubernetes write without an external signal', async () => {
+    vi.useFakeTimers();
+    mockKubernetesPost.mockReturnValue(new Promise(() => {}));
+
+    const applying = applyNamespaceManifest('arc-cluster', {
+      ...baseOptions,
+      userAssignments: [],
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(applying).resolves.toMatchObject({
+      success: false,
+      error: expect.stringContaining('Kubernetes request timed out'),
+    });
+    vi.useRealTimers();
+  });
+
+  test('rejects a write whose kubeconfig resolution completes after cancellation', async () => {
+    const controller = new AbortController();
+    let finishNamespaceWrite!: () => void;
+    mockKubernetesPost.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishNamespaceWrite = () => resolve({});
+        })
+    );
+    const applying = applyNamespaceManifest('arc-cluster', {
+      ...baseOptions,
+      signal: controller.signal,
+    });
+    await vi.waitFor(() => expect(mockKubernetesPost).toHaveBeenCalledTimes(1));
+    controller.abort(new Error('Selected tenant changed'));
+    const result = await applying;
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('Selected tenant changed'),
+    });
+    expect(mockKubernetesPost.mock.calls[0][3].signal).toBeInstanceOf(AbortSignal);
+    expect(mockKubernetesPost.mock.calls[0][3].signal).not.toBe(controller.signal);
+    expect(mockKubernetesPost).toHaveBeenCalledTimes(1);
+    expect(mockKubernetesPut).not.toHaveBeenCalled();
+    finishNamespaceWrite();
+  });
+
+  test('does not retry a conflicted write after cancellation', async () => {
+    const controller = new AbortController();
+    mockKubernetesPost.mockResolvedValueOnce({}).mockImplementationOnce(async () => {
+      controller.abort(new Error('Selected tenant changed'));
+      throw { status: 409 };
+    });
+    const result = await applyNamespaceManifest('arc-cluster', {
+      ...baseOptions,
+      signal: controller.signal,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Selected tenant changed');
+    expect(mockKubernetesPut).not.toHaveBeenCalled();
+  });
+
   test('reports the collision when the namespace already exists', async () => {
-    mockPost.mockRejectedValue(new Error('namespaces "my-project" already exists'));
+    mockKubernetesPost.mockRejectedValue(new Error('namespaces "my-project" already exists'));
 
     const result = await applyNamespaceManifest('arc-cluster', baseOptions);
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('Namespace');
     // Nothing is applied into a namespace we do not own.
-    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockKubernetesPost).toHaveBeenCalledTimes(1);
+    expect(mockKubernetesPut).not.toHaveBeenCalled();
   });
 
   test('fails fast and reports the failing kind on error', async () => {
     // Namespace succeeds, ResourceQuota rejects.
-    mockPost.mockResolvedValue({});
-    mockApply.mockRejectedValueOnce(new Error('quota exceeded'));
+    mockKubernetesPost.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('quota exceeded'));
 
     const result = await applyNamespaceManifest('arc-cluster', baseOptions);
 
@@ -186,7 +310,7 @@ describe('applyNamespaceManifest', () => {
     expect(result.error).toContain('quota exceeded');
     // Stopped after the failure — NetworkPolicy/RoleBinding were not attempted.
     // Only one apply: the Namespace is created through the endpoint, not applied.
-    expect(mockApply).toHaveBeenCalledTimes(1);
+    expect(mockKubernetesPost).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -194,110 +318,143 @@ describe('applyProjectLabels', () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPut.mockReset();
-    mockRunCommandAsync.mockReset();
+    mockKubernetesPut.mockReset();
+    mockUpdateManagedNamespace.mockReset();
   });
 
-  describe('managed namespaces (via Azure CLI)', () => {
-    test('applies labels via az aks namespace update', async () => {
-      mockRunCommandAsync.mockResolvedValue({ stdout: '{}', stderr: '' });
+  describe('managed namespaces (via the shared ARM update helper)', () => {
+    const managedOptions = {
+      namespaceName: 'test-ns',
+      clusterName: 'test-cluster',
+      subscriptionId: 'sub-123',
+      resourceGroup: 'rg-test',
+    };
 
-      await applyProjectLabels({
-        namespaceName: 'test-ns',
-        clusterName: 'test-cluster',
-        subscriptionId: 'sub-123',
-        resourceGroup: 'rg-test',
+    test('passes only four label overrides and scope, delegating existing-state merging to the helper', async () => {
+      const currentState = {
+        id: '/subscriptions/sub-123/resourceGroups/rg-test/providers/Microsoft.ContainerService/managedClusters/test-cluster/managedNamespaces/test-ns',
+        properties: {
+          labels: {
+            'existing-label': 'keep',
+            'headlamp.dev/project-id': 'test-ns',
+            'headlamp.dev/project-managed-by': 'aks-desktop',
+            'aks-desktop/project-subscription': 'sub-123',
+            'aks-desktop/project-resource-group': 'rg-test',
+          },
+          annotations: { owner: 'team-a' },
+          defaultResourceQuota: { cpuRequest: '500m', memoryLimit: '512Mi' },
+          defaultNetworkPolicy: { ingress: 'DenyAll', egress: 'AllowAll' },
+        },
+      };
+      mockUpdateManagedNamespace.mockResolvedValue(currentState);
+
+      await expect(applyProjectLabels(managedOptions)).resolves.toBeUndefined();
+
+      expect(mockUpdateManagedNamespace).toHaveBeenCalledTimes(1);
+      expect(mockUpdateManagedNamespace).toHaveBeenCalledWith({
+        ...managedOptions,
+        labels: {
+          'headlamp.dev/project-id': 'test-ns',
+          'headlamp.dev/project-managed-by': 'aks-desktop',
+          'aks-desktop/project-subscription': 'sub-123',
+          'aks-desktop/project-resource-group': 'rg-test',
+        },
       });
-
-      expect(mockRunCommandAsync).toHaveBeenCalledTimes(1);
-      const [cmd, args] = mockRunCommandAsync.mock.calls[0];
-      expect(cmd).toBe('az');
-      expect(args).toContain('namespace');
-      expect(args).toContain('update');
-      expect(args).toContain('--resource-group');
-      expect(args).toContain('rg-test');
-      expect(args).toContain('--cluster-name');
-      expect(args).toContain('test-cluster');
-      expect(args).toContain('--name');
-      expect(args).toContain('test-ns');
-      expect(args).toContain('--subscription');
-      expect(args).toContain('sub-123');
-      expect(args).toContain('--labels');
-
-      // Labels are passed as separate arguments after --labels (space-separated, not comma-joined)
-      const labelsStartIdx = args.indexOf('--labels') + 1;
-      const labelArgs = args.slice(labelsStartIdx);
-      expect(labelArgs).toContain('headlamp.dev/project-id=test-ns');
-      expect(labelArgs).toContain('headlamp.dev/project-managed-by=aks-desktop');
-      expect(labelArgs).toContain('aks-desktop/project-subscription=sub-123');
-      expect(labelArgs).toContain('aks-desktop/project-resource-group=rg-test');
-
-      // Should NOT use the K8s API for managed namespaces
+      // No replacement state, quota/policy defaults or noWait opt-out is supplied.
+      // The helper owns the GET and label merge; the caller must not duplicate it.
       expect(mockGet).not.toHaveBeenCalled();
       expect(mockPut).not.toHaveBeenCalled();
     });
 
-    test('throws when az CLI returns an error', async () => {
-      mockRunCommandAsync.mockResolvedValue({
-        stdout: '',
-        stderr: 'ERROR: Resource not found',
-      });
-
-      await expect(
-        applyProjectLabels({
-          namespaceName: 'test-ns',
-          clusterName: 'test-cluster',
-          subscriptionId: 'sub-123',
-          resourceGroup: 'rg-test',
+    test('waits for the shared helper to finish before completing conversion', async () => {
+      let finishUpdate!: (value: object) => void;
+      mockUpdateManagedNamespace.mockReturnValue(
+        new Promise(resolve => {
+          finishUpdate = resolve;
         })
-      ).rejects.toThrow('ERROR: Resource not found');
+      );
+      const completed = vi.fn();
+      const applying = applyProjectLabels(managedOptions).then(completed);
+
+      expect(mockUpdateManagedNamespace).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      expect(completed).not.toHaveBeenCalled();
+
+      finishUpdate({ properties: { provisioningState: 'Succeeded' } });
+      await applying;
+      expect(completed).toHaveBeenCalledTimes(1);
     });
 
-    test('succeeds when stderr contains warnings but no ERROR', async () => {
-      mockRunCommandAsync.mockResolvedValue({
-        stdout: '{}',
-        stderr: 'WARNING: some deprecation notice',
-      });
+    test.each([
+      'GET failed: HTTP 403 Forbidden',
+      'PUT failed: HTTP 409 Conflict',
+      'Operation failed: terminal provisioning failure',
+    ])('propagates helper failure unchanged: %s', async message => {
+      const error = new Error(message);
+      mockUpdateManagedNamespace.mockRejectedValue(error);
 
-      await expect(
-        applyProjectLabels({
-          namespaceName: 'test-ns',
-          clusterName: 'test-cluster',
-          subscriptionId: 'sub-123',
-          resourceGroup: 'rg-test',
-        })
-      ).resolves.toBeUndefined();
+      await expect(applyProjectLabels(managedOptions)).rejects.toBe(error);
+      expect(mockGet).not.toHaveBeenCalled();
+      expect(mockPut).not.toHaveBeenCalled();
     });
   });
 
   describe('regular namespaces (via K8s API)', () => {
-    test('applies project labels via K8s API when no Azure metadata', async () => {
+    test.each([
+      { subscriptionId: '', resourceGroup: '' },
+      { subscriptionId: 'sub-123', resourceGroup: '' },
+      { subscriptionId: '', resourceGroup: 'rg-test' },
+    ])('preserves the full K8s object when Azure scope is incomplete: %j', async scope => {
       const existingNs = {
+        apiVersion: 'v1',
+        kind: 'Namespace',
         metadata: {
           name: 'test-ns',
-          labels: { 'existing-label': 'value' },
+          labels: { 'existing-label': 'value', 'headlamp.dev/project-id': 'old-project' },
+          annotations: { owner: 'team-a' },
+          resourceVersion: '12345',
+          uid: 'namespace-uid',
         },
+        spec: { finalizers: ['kubernetes'] },
+        status: { phase: 'Active' },
       };
       mockGetSuccess(existingNs);
-      mockPut.mockResolvedValue({});
+      mockKubernetesPut.mockResolvedValue({});
 
       await applyProjectLabels({
         namespaceName: 'test-ns',
         clusterName: 'test-cluster',
-        subscriptionId: '',
-        resourceGroup: '',
+        ...scope,
       });
 
-      expect(mockPut).toHaveBeenCalledTimes(1);
-      const updatedLabels = mockPut.mock.calls[0][0].metadata.labels;
+      expect(mockKubernetesPut).toHaveBeenCalledTimes(1);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      expect(mockKubernetesPut).toHaveBeenCalledWith(
+        '/api/v1/namespaces/test-ns',
+        {
+          ...existingNs,
+          metadata: {
+            ...existingNs.metadata,
+            labels: {
+              'existing-label': 'value',
+              'headlamp.dev/project-id': 'test-ns',
+              'headlamp.dev/project-managed-by': 'aks-desktop',
+            },
+          },
+        },
+        true,
+        { cluster: 'test-cluster', signal: expect.any(AbortSignal) }
+      );
+      expect(existingNs.metadata.labels['headlamp.dev/project-id']).toBe('old-project');
+      const updatedLabels = mockKubernetesPut.mock.calls[0][1].metadata.labels;
       expect(updatedLabels['existing-label']).toBe('value');
       expect(updatedLabels['headlamp.dev/project-id']).toBe('test-ns');
       expect(updatedLabels['headlamp.dev/project-managed-by']).toBe('aks-desktop');
       expect(updatedLabels).not.toHaveProperty('aks-desktop/project-subscription');
       expect(updatedLabels).not.toHaveProperty('aks-desktop/project-resource-group');
-      expect(mockPut.mock.calls[0][2]).toBe('test-cluster');
+      expect(mockKubernetesPut.mock.calls[0][3].cluster).toBe('test-cluster');
 
-      // Should NOT use the Azure CLI for regular namespaces
-      expect(mockRunCommandAsync).not.toHaveBeenCalled();
+      expect(mockUpdateManagedNamespace).not.toHaveBeenCalled();
     });
 
     test('handles namespace with no existing labels', async () => {
@@ -305,7 +462,7 @@ describe('applyProjectLabels', () => {
         metadata: { name: 'test-ns' },
       };
       mockGetSuccess(existingNs);
-      mockPut.mockResolvedValue({});
+      mockKubernetesPut.mockResolvedValue({});
 
       await applyProjectLabels({
         namespaceName: 'test-ns',
@@ -314,7 +471,7 @@ describe('applyProjectLabels', () => {
         resourceGroup: '',
       });
 
-      const updatedLabels = mockPut.mock.calls[0][0].metadata.labels;
+      const updatedLabels = mockKubernetesPut.mock.calls[0][1].metadata.labels;
       expect(updatedLabels['headlamp.dev/project-id']).toBe('test-ns');
       expect(updatedLabels['headlamp.dev/project-managed-by']).toBe('aks-desktop');
     });
@@ -335,7 +492,7 @@ describe('applyProjectLabels', () => {
     test('throws when put fails', async () => {
       const existingNs = { metadata: { name: 'test-ns', labels: {} } };
       mockGetSuccess(existingNs);
-      mockPut.mockRejectedValue(new Error('Forbidden'));
+      mockKubernetesPut.mockRejectedValue(new Error('Forbidden'));
 
       await expect(
         applyProjectLabels({

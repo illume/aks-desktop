@@ -53,6 +53,7 @@ export default function SubscriptionSelection({
   onApply,
 }: SubscriptionSelectionProps) {
   const { t } = useTranslation();
+  const disabled = busy || loading || !!error;
   return (
     <>
       <Typography variant="h6">{t('Choose subscriptions')}</Typography>
@@ -74,9 +75,14 @@ export default function SubscriptionSelection({
         {subscriptions.map(subscription => (
           <FormControlLabel
             key={subscription.id}
+            sx={{
+              minWidth: 0,
+              maxWidth: '100%',
+              '& .MuiFormControlLabel-label': { overflowWrap: 'anywhere' },
+            }}
             control={
               <Checkbox
-                disabled={busy}
+                disabled={disabled}
                 checked={selectedIds.includes(subscription.id)}
                 onChange={(_, checked) =>
                   onSelectionChange(
@@ -93,7 +99,7 @@ export default function SubscriptionSelection({
       </Stack>
       <Button
         variant="contained"
-        disabled={busy || loading || !selectedIds.length || !selectionChanged}
+        disabled={disabled || !selectedIds.length || !selectionChanged}
         onClick={onApply}
       >
         {t('Load selected subscriptions')}

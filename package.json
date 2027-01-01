@@ -3,7 +3,7 @@
   "version": "0.10.0",
   "description": "AKS desktop - Headlamp Plugin Monorepo",
   "private": true,
-  "packageManager": "npm@12.0.1",
+  "packageManager": "npm@12.2.3",
   "engines": {
     "node": ">=22.22.2",
     "npm": ">=10.0.0"
@@ -40,10 +40,14 @@
     "test:e2e:azure": "tsx test/e2e/run-azure.ts",
     "test:e2e:acr": "npm run test:e2e:azure -- --suite acr",
     "test:headlamp-package": "npm --prefix packages/headlamp-source run test:package && tsx --test test/integration/headlamp-package.test.ts",
-    "test:headlamp-patches": "npm run headlamp:patches -- --check && npm run test:headlamp-package",
+    "test:headlamp-patches": "npm run headlamp:patches -- --check && npm run test:headlamp-package && npm run test:azure-auth",
+    "test:azure-auth": "node node_modules/@headlamp-k8s/headlamp-source/source/app/node_modules/vitest/vitest.mjs run --config test/integration/azure-auth.vitest.config.mts",
+    "test:namespace-manifest-runtime": "node plugins/aks-desktop/node_modules/vitest/vitest.mjs run --config test/integration/namespace-manifest-runtime.vitest.config.mts",
     "test:local-plugin": "node node_modules/@headlamp-k8s/headlamp-source/source/app/node_modules/vitest/vitest.mjs run --config test/integration/local-plugin.vitest.config.mts",
     "test:local-discovery": "node node_modules/@headlamp-k8s/headlamp-source/source/app/node_modules/vitest/vitest.mjs run --config test/integration/local-discovery.vitest.config.mts",
     "test:i18n": "node --test Localize/translation-manager.test.mjs",
+    "test:live:azure-auth": "cross-env AZ_LIVE_TESTS=1 npm --prefix node_modules/@headlamp-k8s/headlamp-source/source/app test -- --maxWorkers=2 electron/azureOAuth.live.test.ts && cross-env AZ_LIVE_TESTS=1 npm --prefix plugins/aks-desktop run test:unit -- --maxWorkers=2 src/utils/azure/az-auth.live.test.ts src/utils/azure/azure-auth-consumers.live.test.ts src/components/AzureAuth/AzureProfilePage.live.test.tsx",
+    "test:live:native-azure-auth": "cross-env AZ_NATIVE_LIVE_TESTS=1 npm run test:azure-auth",
     "test:azure:list": "tsx test/live/list-azure-resources.ts",
     "test:release-signing": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test build/sign-release.test.ts",
     "test:post-build": "tsx ./build/verify-bundled-tools.ts",
@@ -65,7 +69,6 @@
     "theme:test": "cd plugins/aks-desktop-theme && npm test",
     "theme:lint": "cd plugins/aks-desktop-theme && npm run lint",
     "theme:format": "cd plugins/aks-desktop-theme && npm run format",
-    "plugin-catalog:install": "npm ci --prefix plugins/plugin-catalog --prefer-offline --no-audit --no-fund",
     "headlamp:manifest": "npm --prefix node_modules/@headlamp-k8s/headlamp-source run manifest:generate",
     "headlamp:frontend-env": "tsx ./build/generate-frontend-environment.ts",
     "headlamp:patches": "npm --prefix packages/headlamp-source run patches:compose --",
@@ -164,13 +167,44 @@
     }
   },
   "headlampSource": {
-    "revision": "7ce01fceac891f6dba09420cb102ad6ba7ecc519"
+    "revision": "fe28ef0da8e58a89d9f91e9b9389ad13c1e532f2"
   },
   "headlamp": {
     "commandEnvironment": "external-tools/aks-tool-environment.cjs",
     "githubOAuth": {
       "clientId": "Iv23liWWbvrfIrA6WWj5",
       "clientSecret": "5a066cc6ca8d2c6f201c45f24f2f4e62905b5d95"
+    },
+    "azureOAuth": {
+      "clientId": "04b07795-8ddb-461a-bbee-02f9e1bf7b46",
+      "clouds": [
+        {
+          "name": "AzureCloud",
+          "authority": "https://login.microsoftonline.com",
+          "scopes": [
+            "https://management.core.windows.net//.default",
+            "https://graph.microsoft.com/.default",
+            "https://prometheus.monitor.azure.com/.default"
+          ]
+        },
+        {
+          "name": "AzureUSGovernment",
+          "authority": "https://login.microsoftonline.us",
+          "scopes": [
+            "https://management.core.usgovcloudapi.net//.default",
+            "https://graph.microsoft.us/.default"
+          ]
+        },
+        {
+          "name": "AzureChinaCloud",
+          "authority": "https://login.chinacloudapi.cn",
+          "scopes": [
+            "https://management.core.chinacloudapi.cn//.default",
+            "https://microsoftgraph.chinacloudapi.cn/.default",
+            "https://prometheus.monitor.azure.cn/.default"
+          ]
+        }
+      ]
     },
     "proxy-urls": [
       "https://artifacthub.io/api/v1/packages/*"
@@ -183,6 +217,7 @@
       "appId": "com.microsoft.aksdesktop",
       "artifactName": "aks-desktop-${version}-${os}-${arch}.${ext}",
       "trayIcon": "assets/aks-desktop-tray.png",
+      "releaseRepository": "Azure/aks-desktop",
       "errorReporting": {
         "githubIssueUrl": "https://github.com/Azure/aks-desktop/issues/new?labels=bug",
         "buttonLabel": "Contact us"
@@ -218,7 +253,6 @@
         }
       ]
     },
-    "checkForUpdates": false,
     "legalDocuments": [
       {
         "id": "license",
@@ -346,8 +380,18 @@
       {
         "environment": "development",
         "pluginLocation": "development",
+        "privateCapabilities": [
+          "azureOAuth"
+        ],
         "githubOAuth": true,
         "approvedCommands": [
+          {
+            "tool": "az",
+            "args": [
+              "version"
+            ],
+            "allowTrailingArgs": true
+          },
           {
             "tool": "az",
             "args": [
@@ -359,13 +403,6 @@
             "tool": "az",
             "args": [
               "logout"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "aks"
             ],
             "allowTrailingArgs": true
           },
@@ -413,6 +450,13 @@
           {
             "tool": "az",
             "args": [
+              "version"
+            ],
+            "allowTrailingArgs": true
+          },
+          {
+            "tool": "az",
+            "args": [
               "account"
             ],
             "allowTrailingArgs": true
@@ -422,20 +466,6 @@
             "args": [
               "cloud",
               "show"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "aks"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "identity"
             ],
             "allowTrailingArgs": true
           },
@@ -520,8 +550,18 @@
       {
         "environment": "production",
         "pluginLocation": "shipped",
+        "privateCapabilities": [
+          "azureOAuth"
+        ],
         "githubOAuth": true,
         "approvedCommands": [
+          {
+            "tool": "az",
+            "args": [
+              "version"
+            ],
+            "allowTrailingArgs": true
+          },
           {
             "tool": "az",
             "args": [
@@ -533,13 +573,6 @@
             "tool": "az",
             "args": [
               "logout"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "aks"
             ],
             "allowTrailingArgs": true
           },
@@ -587,6 +620,13 @@
           {
             "tool": "az",
             "args": [
+              "version"
+            ],
+            "allowTrailingArgs": true
+          },
+          {
+            "tool": "az",
+            "args": [
               "account"
             ],
             "allowTrailingArgs": true
@@ -596,20 +636,6 @@
             "args": [
               "cloud",
               "show"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "aks"
-            ],
-            "allowTrailingArgs": true
-          },
-          {
-            "tool": "az",
-            "args": [
-              "identity"
             ],
             "allowTrailingArgs": true
           },
@@ -979,27 +1005,28 @@
       {
         "name": "plugin-catalog",
         "packageName": "@headlamp-k8s/plugin-catalog",
-        "source": "plugins/plugin-catalog",
+        "archive": "https://github.com/headlamp-k8s/plugins/releases/download/plugin-catalog-0.5.0/headlamp-k8s-plugin-catalog-0.5.0.tar.gz",
+        "sha256": "0b9888d6d83fa0db2f2cb1fc6d998c1b67bfdde37ef1b46ca82bb372f21119e7",
         "enabledByDefault": true
       }
     ]
   },
   "devDependencies": {
     "@headlamp-k8s/headlamp-source": "file:packages/headlamp-source",
-    "@playwright/test": "1.65.1",
-    "@types/node": "^26.6.6",
-    "concurrently": "^10.0.7",
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
+    "concurrently": "^10.1.0",
     "cross-env": "10.1.0",
     "husky": "^9.0.0",
     "insights-plugin": "file:plugins/insights-plugin",
-    "knip": "6.49.0",
-    "lint-staged": "^17.6.1",
-    "tsx": "^4.23.1",
+    "knip": "6.58.0",
+    "lint-staged": "^17.7.1",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   },
   "headlampPatch": {
-    "path": "patches/headlamp-source@0.0.0-main.7ce01fce.patch",
-    "integrity": "sha512-uDwoUPrcRNjaY2uh82wNnYjFBZ1svMZxVCNPZjpbaFSpvd6LzLEygz9bjgqQVmCB3MsXD9PS0aF5vMmmhlBDGg=="
+    "path": "patches/headlamp-source@0.0.0-main.fe28ef0d.patch",
+    "integrity": "sha512-cJSn4mY4pIPxkozh1ekasNIdw+8oSZwI/j35hSGpgOlsCjjlMS/PqpWtuZUaGzzTBNDq1QtwlXImULQt/DLhKA=="
   },
   "lint-staged": {
     "plugins/aks-desktop/**/*.{js,jsx,ts,tsx}": [

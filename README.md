@@ -17,6 +17,12 @@ When a release includes signed checksums, follow
 [Verifying release downloads](docs/verify-releases.md) to authenticate the
 manifest and check your download.
 
+AKS desktop checks GitHub for a newer release each time it starts and shows a
+notice when there is one. After an upgrade, it also shows the release notes once.
+To turn both off, set the `HEADLAMP_CHECK_FOR_UPDATES` environment variable to
+`false`. The bell icon in the notice also turns both off, but the app has no
+setting to turn them back on.
+
 ## Development
 
 ### Upgrade Insights preview
@@ -36,10 +42,10 @@ provenance.
 ### Building from source
 
 Install Node.js 22.22.2 or newer. npm 10 and newer are supported; the repository
-uses npm 12.0.1 in CI and for lockfile maintenance.
+uses npm 12.2.3 in CI and for lockfile maintenance.
 
 ```bash
-npm install --global npm@12.0.1
+npm install --global npm@12.2.3
 npm --version
 ```
 
@@ -106,6 +112,7 @@ for the verification commands.
 ## Documentation
 
 - [Cluster Requirements](docs/cluster-requirements.md) — What your AKS cluster needs for the best AKS desktop experience
+- [Azure authentication](docs/azure-authentication.md) — Native device sign-in and the Azure CLI identity boundary
 - [Headlamp source configuration](packages/headlamp-source/README.md) — `headlampSource` and `headlamp` fields
 - [Headlamp source maintenance](MAINTENANCE.md#headlamp-distribution) — Source updates and patch rebases
 - [AKS Desktop Documentation](https://aka.ms/aks/aks-desktop)
